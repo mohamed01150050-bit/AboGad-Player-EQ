@@ -20,12 +20,26 @@ jobs:
           distribution: 'temurin'
 
       - name: Setup Gradle
-        uses: gradle/gradle-build-action@v3
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
 
       - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+        id: build_apk
+        run: gradle assembleDebug --stacktrace --warning-mode=summary
+
+      - name: Upload Gradle logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-failure-logs
+          if-no-files-found: ignore
+          path: |
+            app/build/outputs/logs/*
+            build/reports/problems/*
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: AboGad-Player-EQ-debug
