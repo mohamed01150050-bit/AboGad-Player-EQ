@@ -25,10 +25,7 @@ jobs:
           chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --console=plain --continue || true
-
-      - name: Show exact errors
-        run: ./gradlew assembleDebug --console=plain
+        run: ./gradlew assembleDebug --console=plain --refresh-dependencies
 
       - name: Upload APK
         if: success()
