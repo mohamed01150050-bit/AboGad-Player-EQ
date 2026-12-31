@@ -112,11 +112,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dropdownArrow: TextView
     private lateinit var deleteCustomBtn: Button
     private lateinit var bypassBtn: Button
-    private lateinit var presetsGridContainer: LinearLayout
 
-    private val bandDbValues = FloatArray(10) { 0f }
+    private val seekBars = mutableListOf<SeekBar>()
     private val valueTexts = mutableListOf<TextView>()
-    private val presetButtons = mutableListOf<Pair<String, Button>>()
 
     private var allTracks: List<AudioTrackItem> = emptyList()
     private var activePlaylist: List<AudioTrackItem> = emptyList()
@@ -186,7 +184,6 @@ class MainActivity : AppCompatActivity() {
         presets = loadAllPresets().toMutableList()
         val prefs = getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE)
         val savedBands = loadSavedBands() ?: presets.firstOrNull()?.bandsDb ?: List(10) { 0f }
-        for (i in 0 until 10) bandDbValues[i] = savedBands.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
 
         activePresetName = prefs.getString("active_preset", presets.firstOrNull()?.name)
         bassStrength = prefs.getInt("fx_bass", 500)
@@ -242,7 +239,7 @@ class MainActivity : AppCompatActivity() {
 
         songsPage = buildSongsPage()
         foldersPage = buildFoldersPage()
-        eqPage = buildEqPage(prefs)
+        eqPage = buildEqPage(prefs, savedBands)
 
         val miniPlayer = buildMiniPlayer()
 
@@ -259,7 +256,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(rootFrame)
 
         switchTab(0)
-        refreshPresetControls()
+        refreshPresetDropdown()
         loadTracksFromDevice()
     }
 
@@ -401,97 +398,42 @@ class MainActivity : AppCompatActivity() {
         addView(scroll)
     }
 
-    private fun buildEqPage(prefs: android.content.SharedPreferences): LinearLayout =
+    private fun buildEqPage(prefs: android.content.SharedPreferences, savedBands: List<Float>): LinearLayout =
         LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
 
-            fun persistFx() {
-                prefs.edit()
-                    .putInt("fx_bass", bassStrength)
-                    .putInt("fx_virt", virtualizerStrength)
-                    .putInt("fx_loud", loudnessGainMb)
-                    .putBoolean("eq_enabled", eqEnabled)
-                    .apply()
-                sendEqOnly()
-            }
-
             val fxRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
                     bottomMargin = dp(8)
-                }
-            }
-
-            val bassBtn = Button(this@MainActivity).apply {
-                isAllCaps = false
-                textSize = 11f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
-                fun sync() {
-                    text = if (bassStrength > 0) "Bass ${bassStrength / 10}%" else "Bass Off"
-                    background = pillDrawable(if (bassStrength > 0) colorYellow else colorSurface, if (bassStrength > 0) colorYellow else colorWhite)
-                    setTextColor(if (bassStrength > 0) colorBlack else colorWhite)
-                }
-                sync()
-                setOnClickListener {
-                    bassStrength = when (bassStrength) { 0 -> 500; 500 -> 1000; else -> 0 }
-                    sync(); persistFx()
-                }
-            }
-
-            val virtBtn = Button(this@MainActivity).apply {
-                isAllCaps = false
-                textSize = 11f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
-                fun sync() {
-                    text = if (virtualizerStrength > 0) "3D ${virtualizerStrength / 10}%" else "3D Off"
-                    background = pillDrawable(if (virtualizerStrength > 0) colorYellow else colorSurface, if (virtualizerStrength > 0) colorYellow else colorWhite)
-                    setTextColor(if (virtualizerStrength > 0) colorBlack else colorWhite)
-                }
-                sync()
-                setOnClickListener {
-                    virtualizerStrength = when (virtualizerStrength) { 0 -> 350; 350 -> 800; else -> 0 }
-                    sync(); persistFx()
-                }
-            }
-
-            val loudBtn = Button(this@MainActivity).apply {
-                isAllCaps = false
-                textSize = 11f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) }
-                fun sync() {
-                    text = if (loudnessGainMb > 0) "+${loudnessGainMb / 100}dB" else "Boost Off"
-                    background = pillDrawable(if (loudnessGainMb > 0) colorYellow else colorSurface, if (loudnessGainMb > 0) colorYellow else colorWhite)
-                    setTextColor(if (loudnessGainMb > 0) colorBlack else colorWhite)
-                }
-                sync()
-                setOnClickListener {
-                    loudnessGainMb = when (loudnessGainMb) { 0 -> 600; 600 -> 1200; else -> 0 }
-                    sync(); persistFx()
                 }
             }
 
             bypassBtn = Button(this@MainActivity).apply {
                 isAllCaps = false
-                textSize = 11f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f)
+                textSize = 12.5f
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT)
                 fun sync() {
                     text = if (eqEnabled) "EQ ON" else "Bypass"
-                    background = pillDrawable(if (eqEnabled) colorGreen else colorSurface2, if (eqEnabled) colorGreen else colorMuted)
+                    background = pillDrawable(
+                        if (eqEnabled) colorGreen else colorSurface2,
+                        if (eqEnabled) colorGreen else colorMuted
+                    )
                     setTextColor(if (eqEnabled) colorBlack else colorMuted)
                 }
                 sync()
                 setOnClickListener {
                     eqEnabled = !eqEnabled
-                    sync(); persistFx()
+                    sync()
+                    prefs.edit().putBoolean("eq_enabled", eqEnabled).apply()
                     sendEqEnabledState()
+                    sendEqOnly()
                 }
             }
 
-            fxRow.addView(bassBtn)
-            fxRow.addView(virtBtn)
-            fxRow.addView(loudBtn)
             fxRow.addView(bypassBtn)
 
             val presetRow = LinearLayout(this@MainActivity).apply {
@@ -499,7 +441,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 background = cardDrawable(colorSurface, colorYellow)
                 setPadding(dp(8), dp(2), dp(6), dp(2))
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(42)).apply {
                     bottomMargin = dp(8)
                 }
             }
@@ -553,82 +495,82 @@ class MainActivity : AppCompatActivity() {
             presetRow.addView(resetBtn)
             presetRow.addView(deleteCustomBtn)
 
-            val presetsScroll = ScrollView(this@MainActivity).apply {
-                isVerticalScrollBarEnabled = false
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(104)).apply {
-                    bottomMargin = dp(8)
-                }
-            }
-            presetsGridContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
-            presetsScroll.addView(presetsGridContainer)
-
             val eqScroll = ScrollView(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             }
-            val eqGrid = LinearLayout(this@MainActivity).apply {
+            val eqRowsCol = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 background = cardDrawable(colorSurface, colorWhite)
                 setPadding(dp(8), dp(8), dp(8), dp(8))
             }
 
+            seekBars.clear()
+            valueTexts.clear()
+
             for (i in bandLabels.indices) {
                 val bandColor = if (i < 4) colorYellow else colorGreen
+                val initialDb = savedBands.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+
                 val row = LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     background = cardDrawable(colorBlack, Color.parseColor("#242424"))
-                    setPadding(dp(10), dp(6), dp(10), dp(6))
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply {
                         bottomMargin = dp(6)
                     }
                 }
 
                 val freqTv = TextView(this@MainActivity).apply {
                     text = "${bandLabels[i]} Hz"
-                    textSize = 13f
+                    textSize = 12.5f
                     setTextColor(bandColor)
-                    layoutParams = LinearLayout.LayoutParams(dp(74), LinearLayout.LayoutParams.WRAP_CONTENT)
+                    layoutParams = LinearLayout.LayoutParams(dp(64), LinearLayout.LayoutParams.WRAP_CONTENT)
                 }
 
-                val dbTv = TextView(this@MainActivity).apply {
-                    text = formatDb(bandDbValues[i]) + " dB"
-                    textSize = 12.5f
+                val valTv = TextView(this@MainActivity).apply {
+                    text = formatDb(initialDb) + " dB"
+                    textSize = 11.5f
                     gravity = Gravity.CENTER
                     setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(dp(66), LinearLayout.LayoutParams.WRAP_CONTENT)
+                }
+
+                val sb = SeekBar(this@MainActivity).apply {
+                    max = 240
+                    progress = dbToProgress(initialDb)
+                    progressTintList = ColorStateList.valueOf(bandColor)
+                    thumbTintList = ColorStateList.valueOf(colorWhite)
+                    splitTrack = false
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                }
-
-                val downBtn = Button(this@MainActivity).apply {
-                    text = "▼"
-                    textSize = 13f
-                    background = pillDrawable(colorSurface2, bandColor)
-                    setTextColor(bandColor)
-                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(34)).apply { marginEnd = dp(8) }
-                    setOnClickListener { stepBand(i, -0.5f) }
-                }
-
-                val upBtn = Button(this@MainActivity).apply {
-                    text = "▲"
-                    textSize = 13f
-                    background = pillDrawable(colorSurface2, bandColor)
-                    setTextColor(bandColor)
-                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(34))
-                    setOnClickListener { stepBand(i, +0.5f) }
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                            if (!fromUser || isUpdatingUi) return
+                            val db = progressToDb(progress)
+                            valTv.text = formatDb(db) + " dB"
+                            val arr = currentBandsFromUi()
+                            saveBands(arr)
+                            saveCustomBandProfile(arr)
+                            sendEqOnly()
+                        }
+                        override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                        override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                    })
                 }
 
                 row.addView(freqTv)
-                row.addView(dbTv)
-                row.addView(downBtn)
-                row.addView(upBtn)
-                eqGrid.addView(row)
-                valueTexts.add(dbTv)
+                row.addView(sb)
+                row.addView(valTv)
+
+                eqRowsCol.addView(row)
+                seekBars.add(sb)
+                valueTexts.add(valTv)
             }
 
-            eqScroll.addView(eqGrid)
+            eqScroll.addView(eqRowsCol)
 
             addView(fxRow)
             addView(presetRow)
-            addView(presetsScroll)
             addView(eqScroll)
         }
 
@@ -749,8 +691,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 sendServiceAction(PlayerEqService.ACTION_STOP)
                 isPlayingState = false
-                currentPosMs = 0
-                syncSeekUi()
+                syncPlayPauseIcons()
                 updatePlayerLabels(npTitleTv.text.toString(), "Stopped")
             }
         }
@@ -1001,7 +942,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun togglePlayPause() {
         if (allTracks.isEmpty()) loadTracksFromDevice()
-        if (!isPlayingState && allTracks.isNotEmpty()) {
+        if (!isPlayingState && allTracks.isNotEmpty() && currentPosMs == 0 && miniSubTv.text == "Ready") {
             startPlaylistService(activePlaylist.ifEmpty { allTracks }, currentTrackIndex)
         } else {
             sendServiceAction(PlayerEqService.ACTION_TOGGLE_PAUSE)
@@ -1257,10 +1198,11 @@ class MainActivity : AppCompatActivity() {
             action = PlayerEqService.ACTION_PLAY_LIST
             putStringArrayListExtra(PlayerEqService.EXTRA_PLAYLIST, ArrayList(workingList.map { it.uri }))
             putExtra(PlayerEqService.EXTRA_INDEX, safeIdx)
-            putExtra(PlayerEqService.EXTRA_BANDS_DB, if (eqEnabled) bandDbValues else FloatArray(10) { 0f })
-            putExtra(PlayerEqService.EXTRA_BASS, if (eqEnabled) bassStrength else 0)
-            putExtra(PlayerEqService.EXTRA_VIRT, if (eqEnabled) virtualizerStrength else 0)
-            putExtra(PlayerEqService.EXTRA_LOUD, if (eqEnabled) loudnessGainMb else 0)
+            putExtra(PlayerEqService.EXTRA_BANDS_DB, currentBandsFromUi())
+            putExtra(PlayerEqService.EXTRA_BASS, bassStrength)
+            putExtra(PlayerEqService.EXTRA_VIRT, virtualizerStrength)
+            putExtra(PlayerEqService.EXTRA_LOUD, loudnessGainMb)
+            putExtra(PlayerEqService.EXTRA_EQ_ENABLED, eqEnabled)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
 
@@ -1275,10 +1217,11 @@ class MainActivity : AppCompatActivity() {
     private fun sendEqOnly() {
         val intent = Intent(this, PlayerEqService::class.java).apply {
             action = PlayerEqService.ACTION_APPLY_EQ
-            putExtra(PlayerEqService.EXTRA_BANDS_DB, if (eqEnabled) bandDbValues else FloatArray(10) { 0f })
-            putExtra(PlayerEqService.EXTRA_BASS, if (eqEnabled) bassStrength else 0)
-            putExtra(PlayerEqService.EXTRA_VIRT, if (eqEnabled) virtualizerStrength else 0)
-            putExtra(PlayerEqService.EXTRA_LOUD, if (eqEnabled) loudnessGainMb else 0)
+            putExtra(PlayerEqService.EXTRA_BANDS_DB, currentBandsFromUi())
+            putExtra(PlayerEqService.EXTRA_BASS, bassStrength)
+            putExtra(PlayerEqService.EXTRA_VIRT, virtualizerStrength)
+            putExtra(PlayerEqService.EXTRA_LOUD, loudnessGainMb)
+            putExtra(PlayerEqService.EXTRA_EQ_ENABLED, eqEnabled)
         }
         try { startService(intent) } catch (_: Exception) {}
     }
@@ -1323,24 +1266,17 @@ class MainActivity : AppCompatActivity() {
         if (perms.isNotEmpty()) ActivityCompat.requestPermissions(this, perms.toTypedArray(), 2001)
     }
 
-    private fun stepBand(index: Int, deltaDb: Float) {
-        val nextDb = (bandDbValues[index] + deltaDb).coerceIn(-12f, 12f)
-        bandDbValues[index] = nextDb
-        valueTexts[index].text = formatDb(nextDb) + " dB"
-        saveBands(bandDbValues)
-        saveCustomBandProfile(bandDbValues)
-        sendEqOnly()
-    }
-
     private fun resetBandsToFlat() {
+        isUpdatingUi = true
         for (i in 0 until 10) {
-            bandDbValues[i] = 0f
-            valueTexts[i].text = formatDb(0f) + " dB"
+            seekBars[i].progress = dbToProgress(0f)
+            valueTexts[i].text = "0.0 dB"
         }
+        isUpdatingUi = false
         activePresetName = "Flat"
         getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", "Flat").apply()
-        saveBands(bandDbValues)
-        refreshPresetControls()
+        saveBands(FloatArray(10) { 0f })
+        refreshPresetDropdown()
         sendEqOnly()
     }
 
@@ -1354,9 +1290,7 @@ class MainActivity : AppCompatActivity() {
         if (idx >= 0) presets[idx] = customPreset else presets.add(0, customPreset)
         if (activePresetName != "Custom") {
             activePresetName = "Custom"
-            refreshPresetControls()
-        } else {
-            refreshPresetButtonStyles()
+            refreshPresetDropdown()
         }
     }
 
@@ -1371,7 +1305,7 @@ class MainActivity : AppCompatActivity() {
             .setView(input)
             .setPositiveButton("Save") { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { "My EQ" }
-                val bands = bandDbValues.toList()
+                val bands = currentBandsFromUi().toList()
                 val idx = presets.indexOfFirst { it.name.equals(name, ignoreCase = true) }
                 val item = EqPreset10(name, bands, isCustom = true)
                 if (idx >= 0) presets[idx] = item else presets.add(0, item)
@@ -1379,7 +1313,7 @@ class MainActivity : AppCompatActivity() {
                 activePresetName = name
                 getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", name).apply()
                 saveBands(bands)
-                refreshPresetControls()
+                refreshPresetDropdown()
                 sendEqOnly()
             }
             .setNegativeButton("Cancel", null)
@@ -1394,13 +1328,13 @@ class MainActivity : AppCompatActivity() {
                 presets.removeAll { it.isCustom && it.name == name }
                 saveCustomPresets(presets.filter { it.isCustom && it.name != "Custom" })
                 if (activePresetName == name) activePresetName = presets.firstOrNull()?.name
-                refreshPresetControls()
+                refreshPresetDropdown()
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun refreshPresetControls() {
+    private fun refreshPresetDropdown() {
         isUpdatingUi = true
         val names = presets.map { if (it.isCustom) "${it.name} ★" else it.name }
         presetSpinner.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names) {
@@ -1432,58 +1366,25 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         isUpdatingUi = false
-
-        presetsGridContainer.removeAllViews()
-        presetButtons.clear()
-        var row: LinearLayout? = null
-        presets.forEachIndexed { index, preset ->
-            if (index % 2 == 0) {
-                row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                        bottomMargin = dp(5)
-                    }
-                }
-                presetsGridContainer.addView(row)
-            }
-            val btn = Button(this).apply {
-                text = if (preset.isCustom) "${preset.name} ★" else preset.name
-                isAllCaps = false
-                textSize = 11.5f
-                maxLines = 1
-                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { if (index % 2 == 0) marginEnd = dp(6) }
-                setOnClickListener { selectPreset(preset) }
-            }
-            presetButtons.add(preset.name to btn)
-            row?.addView(btn)
-        }
-        refreshPresetButtonStyles()
-    }
-
-    private fun refreshPresetButtonStyles() {
-        presetButtons.forEach { (name, btn) ->
-            if (name == activePresetName) {
-                btn.background = pillDrawable(colorGreen, colorGreen)
-                btn.setTextColor(colorBlack)
-            } else {
-                btn.background = pillDrawable(colorSurface, colorWhite)
-                btn.setTextColor(colorWhite)
-            }
-        }
     }
 
     private fun selectPreset(preset: EqPreset10) {
         activePresetName = preset.name
         getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", preset.name).apply()
+        isUpdatingUi = true
         for (i in bandLabels.indices) {
             val db = preset.bandsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
-            bandDbValues[i] = db
-            if (i < valueTexts.size) valueTexts[i].text = formatDb(db) + " dB"
+            seekBars[i].progress = dbToProgress(db)
+            valueTexts[i].text = formatDb(db) + " dB"
         }
+        isUpdatingUi = false
         saveBands(preset.bandsDb)
-        refreshPresetControls()
+        refreshPresetDropdown()
         sendEqOnly()
     }
+
+    private fun currentBandsFromUi(): FloatArray =
+        FloatArray(bandLabels.size) { i -> progressToDb(seekBars[i].progress) }
 
     private fun saveBands(bands: List<Float>) {
         getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE)
@@ -1564,5 +1465,7 @@ class MainActivity : AppCompatActivity() {
         setStroke(dp(1), accent)
     }
 
+    private fun dbToProgress(db: Float): Int = ((db.coerceIn(-12f, 12f) + 12f) * 10f).toInt()
+    private fun progressToDb(progress: Int): Float = (progress / 10f) - 12f
     private fun formatDb(db: Float): String = String.format(Locale.US, "%.1f", db)
 }
