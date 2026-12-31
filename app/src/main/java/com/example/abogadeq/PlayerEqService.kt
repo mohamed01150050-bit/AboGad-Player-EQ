@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -29,6 +31,10 @@ class PlayerEqService : Service() {
     private var virtualizer: Virtualizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+
     private var playlist: List<String> = emptyList()
     private var currentIndex: Int = 0
     private var currentTitle: String = "Audio"
@@ -49,10 +55,53 @@ class PlayerEqService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private val legacyFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                mediaPlayer?.let { mp ->
+                    if (mp.isPlaying) {
+                        lastStoppedPositionMs = mp.currentPosition
+                        mp.pause()
+                        updateForegroundNotification("Paused: $currentTitle")
+                        broadcastProgress()
+                    }
+                }
+                hasAudioFocus = false
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                mediaPlayer?.let { mp ->
+                    if (mp.isPlaying) {
+                        lastStoppedPositionMs = mp.currentPosition
+                        mp.pause()
+                        updateForegroundNotification("Paused: $currentTitle")
+                        broadcastProgress()
+                    }
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                mediaPlayer?.let { mp ->
+                    if (!mp.isPlaying && lastStoppedPositionMs > 0) {
+                        try { mp.seekTo(lastStoppedPositionMs) } catch (_: Exception) {}
+                        lastStoppedPositionMs = 0
+                        try {
+                            mp.start()
+                            applyAudioEffects()
+                            updateForegroundNotification("Playing: $currentTitle")
+                            broadcastProgress()
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         createNotificationChannel()
     }
 
@@ -85,19 +134,30 @@ class PlayerEqService : Service() {
                 val mp = mediaPlayer
                 if (mp != null) {
                     if (mp.isPlaying) {
-                        lastStoppedPositionMs = mp.currentPosition
-                        mp.pause()
+                        lastStoppedPositionMs = try { mp.currentPosition } catch (_: Exception) { lastStoppedPositionMs }
+                        try { mp.pause() } catch (_: Exception) {}
                         updateForegroundNotification("Paused: $currentTitle")
+                        broadcastProgress()
                     } else {
+                        if (!requestAudioFocus()) {
+                            // Continue even if focus request is denied on some ROMs
+                        }
                         if (lastStoppedPositionMs > 0) {
-                            mp.seekTo(lastStoppedPositionMs)
+                            try { mp.seekTo(lastStoppedPositionMs) } catch (_: Exception) {}
                             lastStoppedPositionMs = 0
                         }
-                        mp.start()
-                        applyAudioEffects()
-                        updateForegroundNotification("Playing: $currentTitle")
+                        try {
+                            mp.start()
+                            applyAudioEffects()
+                            updateForegroundNotification("Playing: $currentTitle")
+                            broadcastStateChanged()
+                            startProgressLoop()
+                        } catch (_: Exception) {
+                            resumePositionMs = lastStoppedPositionMs
+                            lastStoppedPositionMs = 0
+                            playCurrentTrack()
+                        }
                     }
-                    broadcastProgress()
                 } else if (playlist.isNotEmpty()) {
                     resumePositionMs = lastStoppedPositionMs
                     lastStoppedPositionMs = 0
@@ -123,8 +183,9 @@ class PlayerEqService : Service() {
             ACTION_SEEK_TO -> {
                 val targetMs = intent.getIntExtra(EXTRA_SEEK_MS, 0)
                 mediaPlayer?.let { mp ->
-                    val clamped = targetMs.coerceIn(0, mp.duration.coerceAtLeast(0))
-                    mp.seekTo(clamped)
+                    val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    val clamped = targetMs.coerceIn(0, dur)
+                    try { mp.seekTo(clamped) } catch (_: Exception) {}
                     lastStoppedPositionMs = clamped
                     broadcastProgress()
                 }
@@ -132,14 +193,16 @@ class PlayerEqService : Service() {
             ACTION_SEEK_BY -> {
                 val deltaMs = intent.getIntExtra(EXTRA_DELTA_MS, 0)
                 mediaPlayer?.let { mp ->
-                    val clamped = (mp.currentPosition + deltaMs).coerceIn(0, mp.duration.coerceAtLeast(0))
-                    mp.seekTo(clamped)
+                    val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    val cur = try { mp.currentPosition } catch (_: Exception) { 0 }
+                    val clamped = (cur + deltaMs).coerceIn(0, dur)
+                    try { mp.seekTo(clamped) } catch (_: Exception) {}
                     lastStoppedPositionMs = clamped
                     broadcastProgress()
                 }
             }
             ACTION_STOP -> {
-                lastStoppedPositionMs = mediaPlayer?.currentPosition ?: lastStoppedPositionMs
+                lastStoppedPositionMs = try { mediaPlayer?.currentPosition ?: lastStoppedPositionMs } catch (_: Exception) { lastStoppedPositionMs }
                 stopPlaybackAndService()
             }
         }
@@ -157,12 +220,59 @@ class PlayerEqService : Service() {
         if (intent.hasExtra(EXTRA_EQ_ENABLED)) eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, eqEnabled)
     }
 
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(legacyFocusChangeListener)
+                    .build()
+                audioFocusRequest = req
+                val res = am.requestAudioFocus(req)
+                hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                hasAudioFocus
+            } else {
+                @Suppress("DEPRECATION")
+                val res = am.requestAudioFocus(
+                    legacyFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+                hasAudioFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                hasAudioFocus
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(legacyFocusChangeListener)
+            }
+        } catch (_: Exception) {}
+        hasAudioFocus = false
+    }
+
     private fun playCurrentTrack() {
         val uriStr = playlist.getOrNull(currentIndex) ?: return
         val uri = Uri.parse(uriStr)
         currentTitle = resolveTrackTitle(uri)
 
         releaseMediaPlayer()
+        requestAudioFocus()
 
         val mp = MediaPlayer().apply {
             setAudioAttributes(
@@ -174,12 +284,12 @@ class PlayerEqService : Service() {
             setDataSource(this@PlayerEqService, uri)
             setOnPreparedListener { player ->
                 if (resumePositionMs > 0 && resumePositionMs < player.duration) {
-                    player.seekTo(resumePositionMs)
+                    try { player.seekTo(resumePositionMs) } catch (_: Exception) {}
                 }
                 resumePositionMs = 0
+                try { player.start() } catch (_: Exception) {}
                 setupAudioEffects(player.audioSessionId)
                 applyAudioEffects()
-                player.start()
                 startForeground(NOTIFICATION_ID, buildNotification("Playing: $currentTitle"))
                 broadcastStateChanged()
                 startProgressLoop()
@@ -295,10 +405,11 @@ class PlayerEqService : Service() {
     }
 
     private fun broadcastStateChanged() {
+        val playing = try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
         val intent = Intent(ACTION_STATE_CHANGED).apply {
             setPackage(packageName)
             putExtra(EXTRA_TITLE, currentTitle)
-            putExtra(EXTRA_IS_PLAYING, mediaPlayer?.isPlaying == true)
+            putExtra(EXTRA_IS_PLAYING, playing)
         }
         sendBroadcast(intent)
     }
@@ -382,6 +493,7 @@ class PlayerEqService : Service() {
 
     private fun stopPlaybackAndService() {
         releaseMediaPlayer()
+        abandonAudioFocus()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -393,6 +505,7 @@ class PlayerEqService : Service() {
 
     override fun onDestroy() {
         releaseMediaPlayer()
+        abandonAudioFocus()
         super.onDestroy()
     }
 
