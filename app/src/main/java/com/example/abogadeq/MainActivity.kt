@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +28,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
@@ -75,7 +77,6 @@ class MainActivity : AppCompatActivity() {
     private val colorYellow = Color.parseColor("#FACC15")
     private val colorGreen = Color.parseColor("#22C55E")
 
-    // Tabs: 0 = Songs, 1 = Folders, 2 = EQ & FX
     private lateinit var songsTabBtn: Button
     private lateinit var foldersTabBtn: Button
     private lateinit var eqTabBtn: Button
@@ -84,23 +85,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var foldersPage: LinearLayout
     private lateinit var eqPage: LinearLayout
 
-    // Songs page
     private lateinit var searchInput: EditText
     private lateinit var tracksCountTv: TextView
     private lateinit var tracksListContainer: LinearLayout
 
-    // Folders page
     private lateinit var foldersHeaderTv: TextView
     private lateinit var folderBackBtn: Button
     private lateinit var folderPlayAllBtn: Button
     private lateinit var foldersListContainer: LinearLayout
 
-    // Mini Player
     private lateinit var miniTitleTv: TextView
     private lateinit var miniSubTv: TextView
     private lateinit var miniPlayPauseBtn: Button
 
-    // Now Playing overlay
     private lateinit var nowPlayingOverlay: FrameLayout
     private lateinit var npTitleTv: TextView
     private lateinit var npStatusTv: TextView
@@ -111,7 +108,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var npShuffleBtn: Button
     private lateinit var npRepeatBtn: Button
 
-    // EQ page (arrows only, no vertical sliders)
     private lateinit var presetSpinner: Spinner
     private lateinit var dropdownArrow: TextView
     private lateinit var deleteCustomBtn: Button
@@ -135,7 +131,7 @@ class MainActivity : AppCompatActivity() {
     private var currentPosMs = 0
     private var currentDurMs = 0
     private var shuffleEnabled = false
-    private var repeatMode = 0 // 0 = off, 1 = all, 2 = one
+    private var repeatMode = 0
     private var eqEnabled = true
 
     private var presets: MutableList<EqPreset10> = mutableListOf()
@@ -223,18 +219,14 @@ class MainActivity : AppCompatActivity() {
             text = "الأغاني"
             textSize = 12.5f
             isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(5)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(5) }
             setOnClickListener { switchTab(0) }
         }
         foldersTabBtn = Button(this).apply {
             text = "المجلدات"
             textSize = 12.5f
             isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(5)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(5) }
             setOnClickListener { switchTab(1) }
         }
         eqTabBtn = Button(this).apply {
@@ -425,7 +417,6 @@ class MainActivity : AppCompatActivity() {
                 sendEqOnly()
             }
 
-            // FX row + Bypass
             val fxRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
@@ -503,7 +494,6 @@ class MainActivity : AppCompatActivity() {
             fxRow.addView(loudBtn)
             fxRow.addView(bypassBtn)
 
-            // Preset dropdown + Save + Delete + Reset
             val presetRow = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -572,7 +562,6 @@ class MainActivity : AppCompatActivity() {
             presetsGridContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
             presetsScroll.addView(presetsGridContainer)
 
-            // Arrows-only 10-band EQ panel (smooth & responsive)
             val eqScroll = ScrollView(this@MainActivity).apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             }
@@ -653,23 +642,15 @@ class MainActivity : AppCompatActivity() {
         }
         setOnClickListener { openNowPlaying() }
 
-        val badge = TextView(this@MainActivity).apply {
-            text = "♪"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(colorBlack)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(colorYellow)
-            }
+        val badge = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_abogad_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
         }
 
         val infoCol = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = dp(8)
-            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8) }
         }
         miniTitleTv = TextView(this@MainActivity).apply {
             text = "اختر أغنية للتشغيل"
@@ -793,16 +774,9 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(stopBtn)
         topBar.addView(eqBtn)
 
-        val disc = TextView(this@MainActivity).apply {
-            text = "AboGad\nEQ"
-            textSize = 24f
-            gravity = Gravity.CENTER
-            setTextColor(colorYellow)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(colorBlack)
-                setStroke(dp(4), colorGreen)
-            }
+        val disc = ImageView(this@MainActivity).apply {
+            setImageResource(R.drawable.ic_abogad_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = LinearLayout.LayoutParams(dp(168), dp(168)).apply { bottomMargin = dp(14) }
         }
 
@@ -827,11 +801,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // SeekBar + Time counter
         npSeekBar = SeekBar(this@MainActivity).apply {
             max = 1000
-            progressTintList = android.content.res.ColorStateList.valueOf(colorYellow)
-            thumbTintList = android.content.res.ColorStateList.valueOf(colorGreen)
+            progressTintList = ColorStateList.valueOf(colorYellow)
+            thumbTintList = ColorStateList.valueOf(colorGreen)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -874,7 +847,6 @@ class MainActivity : AppCompatActivity() {
         timeRow.addView(timeSpacer)
         timeRow.addView(npDurationTv)
 
-        // -10s / +10s row
         val seekStepRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -903,7 +875,6 @@ class MainActivity : AppCompatActivity() {
         seekStepRow.addView(back10Btn)
         seekStepRow.addView(fwd10Btn)
 
-        // Main transport row
         val controlsRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -954,7 +925,6 @@ class MainActivity : AppCompatActivity() {
         controlsRow.addView(npPlayPauseBtn)
         controlsRow.addView(nextBtn)
 
-        // Shuffle & Repeat
         val extrasRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1214,4 +1184,385 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderFoldersView() {
         foldersListContainer.removeAllViews()
-        val chosen = selec
+        val chosen = selectedFolder
+        if (chosen == null) {
+            folderBackBtn.visibility = View.GONE
+            folderPlayAllBtn.visibility = View.GONE
+            foldersHeaderTv.text = "المجلدات (${folderGroups.size})"
+            if (folderGroups.isEmpty()) {
+                foldersListContainer.addView(TextView(this).apply {
+                    text = "لا توجد مجلدات صوتية"
+                    setTextColor(colorYellow)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(24), dp(12), dp(24))
+                })
+                return
+            }
+            folderGroups.forEach { group ->
+                val card = Button(this).apply {
+                    text = "📁  ${group.name} (${group.tracks.size} مسار)\n${group.path}"
+                    isAllCaps = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    maxLines = 2
+                    textSize = 12.5f
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = cardDrawable(colorSurface, Color.parseColor("#2A2A2A"))
+                    setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58)).apply {
+                        bottomMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        selectedFolder = group
+                        renderFoldersView()
+                    }
+                }
+                foldersListContainer.addView(card)
+            }
+        } else {
+            folderBackBtn.visibility = View.VISIBLE
+            folderPlayAllBtn.visibility = View.VISIBLE
+            foldersHeaderTv.text = "${chosen.name} (${chosen.tracks.size})"
+            chosen.tracks.forEachIndexed { idx, item ->
+                val row = Button(this).apply {
+                    text = "♪  ${item.title}"
+                    isAllCaps = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    textSize = 13f
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = cardDrawable(colorSurface, colorGreen)
+                    setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                        bottomMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        activePlaylist = chosen.tracks
+                        currentTrackIndex = idx
+                        startPlaylistService(activePlaylist, idx)
+                    }
+                }
+                foldersListContainer.addView(row)
+            }
+        }
+    }
+
+    private fun startPlaylistService(playlist: List<AudioTrackItem>, index: Int) {
+        if (playlist.isEmpty()) return
+        val workingList = if (shuffleEnabled) playlist.shuffled() else playlist
+        val safeIdx = index.coerceIn(0, workingList.lastIndex)
+        activePlaylist = workingList
+        currentTrackIndex = safeIdx
+
+        val intent = Intent(this, PlayerEqService::class.java).apply {
+            action = PlayerEqService.ACTION_PLAY_LIST
+            putStringArrayListExtra(PlayerEqService.EXTRA_PLAYLIST, ArrayList(workingList.map { it.uri }))
+            putExtra(PlayerEqService.EXTRA_INDEX, safeIdx)
+            putExtra(PlayerEqService.EXTRA_BANDS_DB, if (eqEnabled) bandDbValues else FloatArray(10) { 0f })
+            putExtra(PlayerEqService.EXTRA_BASS, if (eqEnabled) bassStrength else 0)
+            putExtra(PlayerEqService.EXTRA_VIRT, if (eqEnabled) virtualizerStrength else 0)
+            putExtra(PlayerEqService.EXTRA_LOUD, if (eqEnabled) loudnessGainMb else 0)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+
+        isPlayingState = true
+        val track = workingList[safeIdx]
+        currentPosMs = 0
+        currentDurMs = track.durationMs.toInt()
+        syncSeekUi()
+        updatePlayerLabels(track.title, "Playing")
+    }
+
+    private fun sendEqOnly() {
+        val intent = Intent(this, PlayerEqService::class.java).apply {
+            action = PlayerEqService.ACTION_APPLY_EQ
+            putExtra(PlayerEqService.EXTRA_BANDS_DB, if (eqEnabled) bandDbValues else FloatArray(10) { 0f })
+            putExtra(PlayerEqService.EXTRA_BASS, if (eqEnabled) bassStrength else 0)
+            putExtra(PlayerEqService.EXTRA_VIRT, if (eqEnabled) virtualizerStrength else 0)
+            putExtra(PlayerEqService.EXTRA_LOUD, if (eqEnabled) loudnessGainMb else 0)
+        }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    private fun sendEqEnabledState() {
+        val intent = Intent(this, PlayerEqService::class.java).apply {
+            action = PlayerEqService.ACTION_SET_EQ_ENABLED
+            putExtra(PlayerEqService.EXTRA_EQ_ENABLED, eqEnabled)
+        }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    private fun sendSeekTo(posMs: Int) {
+        val intent = Intent(this, PlayerEqService::class.java).apply {
+            action = PlayerEqService.ACTION_SEEK_TO
+            putExtra(PlayerEqService.EXTRA_SEEK_MS, posMs)
+        }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    private fun sendSeekBy(deltaMs: Int) {
+        val intent = Intent(this, PlayerEqService::class.java).apply {
+            action = PlayerEqService.ACTION_SEEK_BY
+            putExtra(PlayerEqService.EXTRA_DELTA_MS, deltaMs)
+        }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    private fun sendServiceAction(actionName: String) {
+        val intent = Intent(this, PlayerEqService::class.java).apply { action = actionName }
+        try { startService(intent) } catch (_: Exception) {}
+    }
+
+    private fun requestAudioAndNotificationPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+        if (perms.isNotEmpty()) ActivityCompat.requestPermissions(this, perms.toTypedArray(), 2001)
+    }
+
+    private fun stepBand(index: Int, deltaDb: Float) {
+        val nextDb = (bandDbValues[index] + deltaDb).coerceIn(-12f, 12f)
+        bandDbValues[index] = nextDb
+        valueTexts[index].text = formatDb(nextDb) + " dB"
+        saveBands(bandDbValues)
+        saveCustomBandProfile(bandDbValues)
+        sendEqOnly()
+    }
+
+    private fun resetBandsToFlat() {
+        for (i in 0 until 10) {
+            bandDbValues[i] = 0f
+            valueTexts[i].text = formatDb(0f) + " dB"
+        }
+        activePresetName = "Flat"
+        getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", "Flat").apply()
+        saveBands(bandDbValues)
+        refreshPresetControls()
+        sendEqOnly()
+    }
+
+    private fun saveCustomBandProfile(bands: FloatArray) {
+        val list = bands.toList()
+        getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE)
+            .edit().putString("custom_bands_csv", list.joinToString(",") { formatDb(it) })
+            .putString("active_preset", "Custom").apply()
+        val idx = presets.indexOfFirst { it.name == "Custom" }
+        val customPreset = EqPreset10("Custom", list, isCustom = true)
+        if (idx >= 0) presets[idx] = customPreset else presets.add(0, customPreset)
+        if (activePresetName != "Custom") {
+            activePresetName = "Custom"
+            refreshPresetControls()
+        } else {
+            refreshPresetButtonStyles()
+        }
+    }
+
+    private fun showSavePresetDialog() {
+        val input = EditText(this).apply {
+            hint = "Preset name"
+            setTextColor(colorWhite)
+            setHintTextColor(colorYellow)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Save Preset")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val name = input.text.toString().trim().ifEmpty { "My EQ" }
+                val bands = bandDbValues.toList()
+                val idx = presets.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+                val item = EqPreset10(name, bands, isCustom = true)
+                if (idx >= 0) presets[idx] = item else presets.add(0, item)
+                saveCustomPresets(presets.filter { it.isCustom && it.name != "Custom" })
+                activePresetName = name
+                getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", name).apply()
+                saveBands(bands)
+                refreshPresetControls()
+                sendEqOnly()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmDeleteCustomPreset(name: String) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete Preset")
+            .setMessage("Delete \"$name\"?")
+            .setPositiveButton("Delete") { _, _ ->
+                presets.removeAll { it.isCustom && it.name == name }
+                saveCustomPresets(presets.filter { it.isCustom && it.name != "Custom" })
+                if (activePresetName == name) activePresetName = presets.firstOrNull()?.name
+                refreshPresetControls()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun refreshPresetControls() {
+        isUpdatingUi = true
+        val names = presets.map { if (it.isCustom) "${it.name} ★" else it.name }
+        presetSpinner.adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, names) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent) as TextView
+                v.setTextColor(colorWhite)
+                v.textSize = 13f
+                return v
+            }
+            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getDropDownView(position, convertView, parent) as TextView
+                v.setBackgroundColor(colorSurface)
+                v.setTextColor(colorWhite)
+                v.setPadding(dp(12), dp(10), dp(12), dp(10))
+                return v
+            }
+        }
+        val idx = presets.indexOfFirst { it.name == activePresetName }.coerceAtLeast(0)
+        presetSpinner.setSelection(idx, false)
+        val current = presets.getOrNull(idx)
+        deleteCustomBtn.visibility = if (current != null && current.isCustom && current.name != "Custom") View.VISIBLE else View.GONE
+        dropdownArrow.visibility = if (presets.size > 1) View.VISIBLE else View.GONE
+        presetSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val p = presets.getOrNull(position) ?: return
+                deleteCustomBtn.visibility = if (p.isCustom && p.name != "Custom") View.VISIBLE else View.GONE
+                if (!isUpdatingUi) selectPreset(p)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        isUpdatingUi = false
+
+        presetsGridContainer.removeAllViews()
+        presetButtons.clear()
+        var row: LinearLayout? = null
+        presets.forEachIndexed { index, preset ->
+            if (index % 2 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(5)
+                    }
+                }
+                presetsGridContainer.addView(row)
+            }
+            val btn = Button(this).apply {
+                text = if (preset.isCustom) "${preset.name} ★" else preset.name
+                isAllCaps = false
+                textSize = 11.5f
+                maxLines = 1
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { if (index % 2 == 0) marginEnd = dp(6) }
+                setOnClickListener { selectPreset(preset) }
+            }
+            presetButtons.add(preset.name to btn)
+            row?.addView(btn)
+        }
+        refreshPresetButtonStyles()
+    }
+
+    private fun refreshPresetButtonStyles() {
+        presetButtons.forEach { (name, btn) ->
+            if (name == activePresetName) {
+                btn.background = pillDrawable(colorGreen, colorGreen)
+                btn.setTextColor(colorBlack)
+            } else {
+                btn.background = pillDrawable(colorSurface, colorWhite)
+                btn.setTextColor(colorWhite)
+            }
+        }
+    }
+
+    private fun selectPreset(preset: EqPreset10) {
+        activePresetName = preset.name
+        getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("active_preset", preset.name).apply()
+        for (i in bandLabels.indices) {
+            val db = preset.bandsDb.getOrElse(i) { 0f }.coerceIn(-12f, 12f)
+            bandDbValues[i] = db
+            if (i < valueTexts.size) valueTexts[i].text = formatDb(db) + " dB"
+        }
+        saveBands(preset.bandsDb)
+        refreshPresetControls()
+        sendEqOnly()
+    }
+
+    private fun saveBands(bands: List<Float>) {
+        getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE)
+            .edit().putString("bands_csv", bands.joinToString(",") { formatDb(it) }).apply()
+    }
+
+    private fun saveBands(bands: FloatArray) = saveBands(bands.toList())
+
+    private fun loadSavedBands(): List<Float>? {
+        val csv = getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).getString("bands_csv", null) ?: return null
+        val parts = csv.split(",")
+        if (parts.size != bandLabels.size) return null
+        return parts.mapNotNull { it.toFloatOrNull() }.takeIf { it.size == bandLabels.size }
+    }
+
+    private fun saveCustomPresets(customs: List<EqPreset10>) {
+        val arr = JSONArray()
+        customs.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("name", p.name)
+                put("bandsDb", JSONArray(p.bandsDb))
+            })
+        }
+        getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE).edit().putString("custom_presets_json", arr.toString()).apply()
+    }
+
+    private fun loadAllPresets(): List<EqPreset10> {
+        val prefs = getSharedPreferences("abogad_player_eq_prefs", Context.MODE_PRIVATE)
+        val customs = mutableListOf<EqPreset10>()
+        prefs.getString("custom_bands_csv", null)?.split(",")?.mapNotNull { it.toFloatOrNull() }?.let {
+            if (it.size == bandLabels.size) customs.add(EqPreset10("Custom", it, isCustom = true))
+        }
+        prefs.getString("custom_presets_json", null)?.let { raw ->
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val name = obj.optString("name", "Custom ${i + 1}")
+                    val bandsArr = obj.optJSONArray("bandsDb") ?: continue
+                    val bands = List(bandLabels.size) { idx -> bandsArr.optDouble(idx, 0.0).toFloat() }
+                    if (!name.equals("Custom", ignoreCase = true)) customs.add(EqPreset10(name, bands, isCustom = true))
+                }
+            } catch (_: Exception) {}
+        }
+        return customs + defaultPresets()
+    }
+
+    private fun defaultPresets() = listOf(
+        EqPreset10("Flat", List(10) { 0f }),
+        EqPreset10("Cinema Warm", listOf(5f, 4.5f, 3f, 1.5f, 0.5f, 0f, 0.5f, 1.5f, 2f, 1.5f)),
+        EqPreset10("Bass Boost", listOf(7.5f, 6.5f, 5f, 3f, 1f, 0f, 0.5f, 1f, 1.5f, 1f)),
+        EqPreset10("Vocal Clarity", listOf(-2f, -1.5f, 0f, 2f, 4.5f, 5.5f, 5f, 3.5f, 2f, 1f)),
+        EqPreset10("Rock", listOf(4.5f, 3.5f, 1.5f, -0.5f, -1f, 1f, 3f, 4.5f, 5f, 4.5f)),
+        EqPreset10("Night Mode", listOf(2f, 1.5f, 0.5f, 0f, 1.5f, 2f, 1f, -1f, -2.5f, -3.5f)),
+        EqPreset10("Treble Crisp", listOf(-2.5f, -1.5f, -0.5f, 0f, 1f, 2.5f, 4f, 5.5f, 6.5f, 7f)),
+        EqPreset10("Sub-Bass Punch", listOf(9.5f, 8.5f, 5.5f, 2f, 0f, -0.5f, 0.5f, 1.5f, 2f, 1.5f)),
+        EqPreset10("Hip-Hop / Trap", listOf(8f, 7f, 4f, 1f, -0.5f, 1f, 2.5f, 4.5f, 5.5f, 4f)),
+        EqPreset10("EDM / Club", listOf(7f, 6f, 3.5f, 0f, -1.5f, 0.5f, 3f, 5f, 6f, 5.5f)),
+        EqPreset10("Acoustic / Unplugged", listOf(2f, 2.5f, 2f, 1.5f, 2.5f, 3f, 3.5f, 3f, 2.5f, 2f)),
+        EqPreset10("Jazz / Lounge", listOf(3f, 2.5f, 1.5f, 2f, 2.5f, 2f, 2.5f, 3f, 3.5f, 3f)),
+        EqPreset10("Classical / Orchestra", listOf(3.5f, 3f, 2f, 1f, 1.5f, 2f, 2.5f, 3.5f, 4.5f, 4f)),
+        EqPreset10("Pop / Radio", listOf(2.5f, 3f, 2f, 1f, 2.5f, 4f, 4.5f, 4f, 3.5f, 3f)),
+        EqPreset10("Dialogue Boost", listOf(-3f, -2f, -0.5f, 2f, 4.5f, 6f, 6.5f, 5f, 2.5f, 0.5f)),
+        EqPreset10("Action Cinema", listOf(8f, 7f, 4.5f, 1.5f, 1f, 2.5f, 3.5f, 4.5f, 5f, 3.5f)),
+        EqPreset10("Late Night Soft", listOf(1.5f, 1f, 0.5f, 0f, 1f, 1.5f, 0.5f, -2f, -4f, -5.5f)),
+        EqPreset10("Lo-Fi Chill", listOf(4f, 3.5f, 2.5f, 1.5f, 1f, 0.5f, -0.5f, -1.5f, -2.5f, -3.5f))
+    )
+
+    private fun pillDrawable(fill: Int, stroke: Int) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = 999f
+        setStroke(dp(1), stroke)
+    }
+
+    private fun cardDrawable(fill: Int, accent: Int) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(14).toFloat()
+        setStroke(dp(1), accent)
+    }
+
+    private fun formatDb(db: Float): String = String.format(Locale.US, "%.1f", db)
+}
