@@ -32,6 +32,8 @@ class PlayerEqService : Service() {
     private var playlist: List<String> = emptyList()
     private var currentIndex: Int = 0
     private var currentTitle: String = "Audio"
+    private var lastStoppedPositionMs: Int = 0
+    private var resumePositionMs: Int = 0
 
     private var bandsDb: FloatArray = FloatArray(10) { 0f }
     private var bassStrength: Int = 500
@@ -63,8 +65,11 @@ class PlayerEqService : Service() {
                 val index = intent.getIntExtra(EXTRA_INDEX, 0)
                 readEqExtras(intent)
                 if (list.isNotEmpty()) {
+                    val isSameTrack = playlist == list && currentIndex == index
                     playlist = list
                     currentIndex = index.coerceIn(0, playlist.lastIndex)
+                    resumePositionMs = if (isSameTrack && lastStoppedPositionMs > 0) lastStoppedPositionMs else 0
+                    lastStoppedPositionMs = 0
                     playCurrentTrack()
                 }
             }
@@ -80,24 +85,37 @@ class PlayerEqService : Service() {
                 val mp = mediaPlayer
                 if (mp != null) {
                     if (mp.isPlaying) {
+                        lastStoppedPositionMs = mp.currentPosition
                         mp.pause()
                         updateForegroundNotification("Paused: $currentTitle")
                     } else {
+                        if (lastStoppedPositionMs > 0) {
+                            mp.seekTo(lastStoppedPositionMs)
+                            lastStoppedPositionMs = 0
+                        }
                         mp.start()
                         applyAudioEffects()
                         updateForegroundNotification("Playing: $currentTitle")
                     }
                     broadcastProgress()
+                } else if (playlist.isNotEmpty()) {
+                    resumePositionMs = lastStoppedPositionMs
+                    lastStoppedPositionMs = 0
+                    playCurrentTrack()
                 }
             }
             ACTION_NEXT -> {
                 if (playlist.isNotEmpty()) {
+                    lastStoppedPositionMs = 0
+                    resumePositionMs = 0
                     currentIndex = (currentIndex + 1) % playlist.size
                     playCurrentTrack()
                 }
             }
             ACTION_PREV -> {
                 if (playlist.isNotEmpty()) {
+                    lastStoppedPositionMs = 0
+                    resumePositionMs = 0
                     currentIndex = if (currentIndex - 1 < 0) playlist.lastIndex else currentIndex - 1
                     playCurrentTrack()
                 }
@@ -107,6 +125,7 @@ class PlayerEqService : Service() {
                 mediaPlayer?.let { mp ->
                     val clamped = targetMs.coerceIn(0, mp.duration.coerceAtLeast(0))
                     mp.seekTo(clamped)
+                    lastStoppedPositionMs = clamped
                     broadcastProgress()
                 }
             }
@@ -115,10 +134,12 @@ class PlayerEqService : Service() {
                 mediaPlayer?.let { mp ->
                     val clamped = (mp.currentPosition + deltaMs).coerceIn(0, mp.duration.coerceAtLeast(0))
                     mp.seekTo(clamped)
+                    lastStoppedPositionMs = clamped
                     broadcastProgress()
                 }
             }
             ACTION_STOP -> {
+                lastStoppedPositionMs = mediaPlayer?.currentPosition ?: lastStoppedPositionMs
                 stopPlaybackAndService()
             }
         }
@@ -152,14 +173,20 @@ class PlayerEqService : Service() {
             )
             setDataSource(this@PlayerEqService, uri)
             setOnPreparedListener { player ->
-                player.start()
+                if (resumePositionMs > 0 && resumePositionMs < player.duration) {
+                    player.seekTo(resumePositionMs)
+                }
+                resumePositionMs = 0
                 setupAudioEffects(player.audioSessionId)
                 applyAudioEffects()
+                player.start()
                 startForeground(NOTIFICATION_ID, buildNotification("Playing: $currentTitle"))
                 broadcastStateChanged()
                 startProgressLoop()
             }
             setOnCompletionListener {
+                lastStoppedPositionMs = 0
+                resumePositionMs = 0
                 if (playlist.isNotEmpty()) {
                     currentIndex = (currentIndex + 1) % playlist.size
                     playCurrentTrack()
@@ -175,20 +202,33 @@ class PlayerEqService : Service() {
 
     private fun setupAudioEffects(audioSessionId: Int) {
         releaseEffects()
+        if (audioSessionId == 0) return
+
         try {
-            equalizer = Equalizer(0, audioSessionId).apply { enabled = eqEnabled }
-        } catch (_: Exception) {}
+            equalizer = Equalizer(0, audioSessionId)
+        } catch (_: Exception) {
+            equalizer = null
+        }
+
         try {
-            bassBoost = BassBoost(0, audioSessionId).apply { enabled = eqEnabled }
-        } catch (_: Exception) {}
+            bassBoost = BassBoost(0, audioSessionId)
+        } catch (_: Exception) {
+            bassBoost = null
+        }
+
         try {
-            virtualizer = Virtualizer(0, audioSessionId).apply { enabled = eqEnabled }
-        } catch (_: Exception) {}
+            virtualizer = Virtualizer(0, audioSessionId)
+        } catch (_: Exception) {
+            virtualizer = null
+        }
+
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = eqEnabled }
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            loudnessEnhancer = null
+        }
     }
 
     private fun applyAudioEffects() {
@@ -196,39 +236,44 @@ class PlayerEqService : Service() {
         if (eq != null) {
             try {
                 eq.enabled = eqEnabled
-                val numBands = eq.numberOfBands.toInt()
-                val range = eq.bandLevelRange
-                val minLevel = range[0].toInt()
-                val maxLevel = range[1].toInt()
+                if (eqEnabled) {
+                    val numBands = eq.numberOfBands.toInt()
+                    val range = eq.bandLevelRange
+                    val minLevel = range[0].toInt()
+                    val maxLevel = range[1].toInt()
 
-                for (i in 0 until numBands) {
-                    val sourceIdx = ((i.toFloat() / (numBands - 1).coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 9)
-                    val db = if (eqEnabled) bandsDb[sourceIdx] else 0f
-                    val levelMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel)
-                    eq.setBandLevel(i.toShort(), levelMb.toShort())
+                    for (i in 0 until numBands) {
+                        val sourceIdx = ((i.toFloat() / (numBands - 1).coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 9)
+                        val db = bandsDb[sourceIdx]
+                        val levelMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel)
+                        eq.setBandLevel(i.toShort(), levelMb.toShort())
+                    }
                 }
             } catch (_: Exception) {}
         }
 
         try {
             bassBoost?.apply {
-                enabled = eqEnabled && bassStrength > 0
-                if (enabled) setStrength(bassStrength.coerceIn(0, 1000).toShort())
+                val shouldEnable = eqEnabled && bassStrength > 0
+                enabled = shouldEnable
+                if (shouldEnable) setStrength(bassStrength.coerceIn(0, 1000).toShort())
             }
         } catch (_: Exception) {}
 
         try {
             virtualizer?.apply {
-                enabled = eqEnabled && virtualizerStrength > 0
-                if (enabled) setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
+                val shouldEnable = eqEnabled && virtualizerStrength > 0
+                enabled = shouldEnable
+                if (shouldEnable) setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
             }
         } catch (_: Exception) {}
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
                 loudnessEnhancer?.apply {
-                    enabled = eqEnabled && loudnessGainMb > 0
-                    if (enabled) setTargetGain(loudnessGainMb)
+                    val shouldEnable = eqEnabled && loudnessGainMb > 0
+                    enabled = shouldEnable
+                    if (shouldEnable) setTargetGain(loudnessGainMb)
                 }
             }
         } catch (_: Exception) {}
