@@ -37,6 +37,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 data class EqPreset10(
     val name: String,
@@ -46,7 +47,15 @@ data class EqPreset10(
 
 data class AudioTrackItem(
     val title: String,
-    val uri: String
+    val uri: String,
+    val folderPath: String,
+    val folderName: String
+)
+
+data class FolderGroup(
+    val path: String,
+    val name: String,
+    val tracks: List<AudioTrackItem>
 )
 
 class MainActivity : AppCompatActivity() {
@@ -58,21 +67,42 @@ class MainActivity : AppCompatActivity() {
 
     private val colorBlack = Color.parseColor("#000000")
     private val colorSurface = Color.parseColor("#111111")
+    private val colorSurface2 = Color.parseColor("#1B1B1B")
     private val colorWhite = Color.parseColor("#FFFFFF")
     private val colorYellow = Color.parseColor("#FACC15")
     private val colorGreen = Color.parseColor("#22C55E")
 
+    // Top tabs: 0 = Songs, 1 = Folders, 2 = EQ & FX
     private lateinit var songsTabBtn: Button
+    private lateinit var foldersTabBtn: Button
     private lateinit var eqTabBtn: Button
+
     private lateinit var songsPage: LinearLayout
+    private lateinit var foldersPage: LinearLayout
     private lateinit var eqPage: LinearLayout
 
+    // Songs page
     private lateinit var searchInput: EditText
     private lateinit var tracksCountTv: TextView
     private lateinit var tracksListContainer: LinearLayout
 
-    private lateinit var trackTitleTv: TextView
-    private lateinit var statusTv: TextView
+    // Folders page
+    private lateinit var foldersHeaderTv: TextView
+    private lateinit var folderBackBtn: Button
+    private lateinit var foldersListContainer: LinearLayout
+
+    // Mini Player (bottom bar)
+    private lateinit var miniTitleTv: TextView
+    private lateinit var miniSubTv: TextView
+    private lateinit var miniPlayPauseBtn: Button
+
+    // Now Playing overlay (like reference image)
+    private lateinit var nowPlayingOverlay: FrameLayout
+    private lateinit var npTitleTv: TextView
+    private lateinit var npStatusTv: TextView
+    private lateinit var npPlayPauseBtn: Button
+
+    // EQ page
     private lateinit var presetSpinner: Spinner
     private lateinit var dropdownArrow: TextView
     private lateinit var deleteCustomBtn: Button
@@ -82,10 +112,15 @@ class MainActivity : AppCompatActivity() {
     private val valueTexts = mutableListOf<TextView>()
     private val presetButtons = mutableListOf<Pair<String, Button>>()
 
-    private var tracks: List<AudioTrackItem> = emptyList()
+    private var allTracks: List<AudioTrackItem> = emptyList()
+    private var activePlaylist: List<AudioTrackItem> = emptyList()
     private var filteredTracks: List<AudioTrackItem> = emptyList()
+    private var folderGroups: List<FolderGroup> = emptyList()
+    private var selectedFolder: FolderGroup? = null
+
     private var currentTrackIndex = 0
-    private var currentTab = 0 // 0 = Songs, 1 = EQ & FX
+    private var isPlayingState = false
+    private var currentTab = 0
 
     private var presets: MutableList<EqPreset10> = mutableListOf()
     private var activePresetName: String? = null
@@ -100,9 +135,8 @@ class MainActivity : AppCompatActivity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == PlayerEqService.ACTION_STATE_CHANGED) {
                 val title = intent.getStringExtra(PlayerEqService.EXTRA_TITLE) ?: return
-                trackTitleTv.text = title
-                statusTv.text = "Playing"
-                statusTv.setTextColor(colorGreen)
+                isPlayingState = true
+                updatePlayerLabels(title, "Playing")
                 renderTracksList()
             }
         }
@@ -122,13 +156,20 @@ class MainActivity : AppCompatActivity() {
         virtualizerStrength = prefs.getInt("fx_virt", 350)
         loudnessGainMb = prefs.getInt("fx_loud", 600)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(26), dp(8), dp(10))
+        val rootFrame = FrameLayout(this).apply {
             setBackgroundColor(colorBlack)
         }
 
-        // Top Tabs: Songs | EQ & FX
+        val mainCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(26), dp(8), dp(10))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        // Top 3 Tabs: Songs | Folders | EQ & FX
         val tabsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -139,36 +180,71 @@ class MainActivity : AppCompatActivity() {
 
         songsTabBtn = Button(this).apply {
             text = "الأغاني"
-            textSize = 13f
+            textSize = 12.5f
             isAllCaps = false
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(6)
+                marginEnd = dp(5)
             }
             setOnClickListener { switchTab(0) }
         }
 
-        eqTabBtn = Button(this).apply {
-            text = "المُعدّلات والمؤثرات"
-            textSize = 13f
+        foldersTabBtn = Button(this).apply {
+            text = "المجلدات"
+            textSize = 12.5f
             isAllCaps = false
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginEnd = dp(5)
+            }
             setOnClickListener { switchTab(1) }
         }
 
-        tabsRow.addView(songsTabBtn)
-        tabsRow.addView(eqTabBtn)
-
-        // Page 0: Songs Library
-        songsPage = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
+        eqTabBtn = Button(this).apply {
+            text = "المُعدّلات"
+            textSize = 12.5f
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            setOnClickListener { switchTab(2) }
         }
 
-        val searchRow = LinearLayout(this).apply {
+        tabsRow.addView(songsTabBtn)
+        tabsRow.addView(foldersTabBtn)
+        tabsRow.addView(eqTabBtn)
+
+        // Page 0: Songs
+        songsPage = buildSongsPage()
+
+        // Page 1: Folders
+        foldersPage = buildFoldersPage()
+
+        // Page 2: EQ & FX
+        eqPage = buildEqPage(prefs, savedBands)
+
+        // Bottom Mini Player (replaces old Stop/Next/Pause/Play/Prev strip)
+        val miniPlayer = buildMiniPlayer()
+
+        mainCol.addView(tabsRow)
+        mainCol.addView(songsPage)
+        mainCol.addView(foldersPage)
+        mainCol.addView(eqPage)
+        mainCol.addView(miniPlayer)
+
+        // Fullscreen Now Playing View (inspired by reference image)
+        nowPlayingOverlay = buildNowPlayingOverlay()
+
+        rootFrame.addView(mainCol)
+        rootFrame.addView(nowPlayingOverlay)
+        setContentView(rootFrame)
+
+        switchTab(0)
+        refreshPresetControls()
+        loadTracksFromDevice()
+    }
+
+    private fun buildSongsPage(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+
+        val searchRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = cardDrawable(colorSurface, colorGreen)
@@ -179,7 +255,7 @@ class MainActivity : AppCompatActivity() {
             ).apply { bottomMargin = dp(6) }
         }
 
-        searchInput = EditText(this).apply {
+        searchInput = EditText(this@MainActivity).apply {
             hint = "ابحث عن أغنية..."
             textSize = 13f
             setTextColor(colorWhite)
@@ -196,7 +272,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
 
-        val rescanBtn = Button(this).apply {
+        val rescanBtn = Button(this@MainActivity).apply {
             text = "تحديث"
             textSize = 11f
             isAllCaps = false
@@ -212,7 +288,7 @@ class MainActivity : AppCompatActivity() {
         searchRow.addView(searchInput)
         searchRow.addView(rescanBtn)
 
-        tracksCountTv = TextView(this).apply {
+        tracksCountTv = TextView(this@MainActivity).apply {
             text = "0 أغنية"
             textSize = 11.5f
             setTextColor(colorYellow)
@@ -222,407 +298,583 @@ class MainActivity : AppCompatActivity() {
             ).apply { bottomMargin = dp(6) }
         }
 
-        val tracksScroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
+        val scroll = ScrollView(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
-        tracksListContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        tracksScroll.addView(tracksListContainer)
+        tracksListContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(tracksListContainer)
 
-        songsPage.addView(searchRow)
-        songsPage.addView(tracksCountTv)
-        songsPage.addView(tracksScroll)
+        addView(searchRow)
+        addView(tracksCountTv)
+        addView(scroll)
+    }
 
-        // Page 1: EQ & FX Studio
-        eqPage = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
+    private fun buildFoldersPage(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
 
-        // FX row
-        val fxRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(36)
-            ).apply { bottomMargin = dp(8) }
-        }
-
-        fun persistFx() {
-            prefs.edit()
-                .putInt("fx_bass", bassStrength)
-                .putInt("fx_virt", virtualizerStrength)
-                .putInt("fx_loud", loudnessGainMb)
-                .apply()
-            sendEqOnly()
-        }
-
-        val bassBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 11.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(6)
-            }
-            fun sync() {
-                text = if (bassStrength > 0) "Bass: ${bassStrength / 10}%" else "Bass: Off"
-                background = pillDrawable(
-                    if (bassStrength > 0) colorYellow else colorSurface,
-                    if (bassStrength > 0) colorYellow else colorWhite
-                )
-                setTextColor(if (bassStrength > 0) colorBlack else colorWhite)
-            }
-            sync()
-            setOnClickListener {
-                bassStrength = when (bassStrength) { 0 -> 500; 500 -> 1000; else -> 0 }
-                sync()
-                persistFx()
-            }
-        }
-
-        val virtBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 11.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(6)
-            }
-            fun sync() {
-                text = if (virtualizerStrength > 0) "3D: ${virtualizerStrength / 10}%" else "3D: Off"
-                background = pillDrawable(
-                    if (virtualizerStrength > 0) colorYellow else colorSurface,
-                    if (virtualizerStrength > 0) colorYellow else colorWhite
-                )
-                setTextColor(if (virtualizerStrength > 0) colorBlack else colorWhite)
-            }
-            sync()
-            setOnClickListener {
-                virtualizerStrength = when (virtualizerStrength) { 0 -> 350; 350 -> 800; else -> 0 }
-                sync()
-                persistFx()
-            }
-        }
-
-        val loudBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 11.5f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            fun sync() {
-                text = if (loudnessGainMb > 0) "Boost: +${loudnessGainMb / 100}dB" else "Boost: Off"
-                background = pillDrawable(
-                    if (loudnessGainMb > 0) colorYellow else colorSurface,
-                    if (loudnessGainMb > 0) colorYellow else colorWhite
-                )
-                setTextColor(if (loudnessGainMb > 0) colorBlack else colorWhite)
-            }
-            sync()
-            setOnClickListener {
-                loudnessGainMb = when (loudnessGainMb) { 0 -> 600; 600 -> 1200; else -> 0 }
-                sync()
-                persistFx()
-            }
-        }
-
-        fxRow.addView(bassBtn)
-        fxRow.addView(virtBtn)
-        fxRow.addView(loudBtn)
-
-        // Preset dropdown + Save + Delete
-        val presetRow = LinearLayout(this).apply {
+        val headerRow = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = cardDrawable(colorSurface, colorYellow)
-            setPadding(dp(8), dp(2), dp(6), dp(2))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(40)
-            ).apply { bottomMargin = dp(8) }
-        }
-
-        presetSpinner = Spinner(this).apply {
-            background = null
-            setPopupBackgroundDrawable(ColorDrawable(colorSurface))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-        }
-        dropdownArrow = TextView(this).apply {
-            text = "▾"
-            textSize = 16f
-            setTextColor(colorYellow)
-            setPadding(dp(4), 0, dp(6), 0)
-        }
-        val saveBtn = Button(this).apply {
-            text = "Save"
-            textSize = 11f
-            isAllCaps = false
-            background = pillDrawable(colorBlack, colorYellow)
-            setTextColor(colorYellow)
-            layoutParams = LinearLayout.LayoutParams(dp(56), dp(30)).apply { marginEnd = dp(4) }
-            setOnClickListener { showSavePresetDialog() }
-        }
-        deleteCustomBtn = Button(this).apply {
-            text = "حذف"
-            textSize = 11f
-            isAllCaps = false
-            background = pillDrawable(colorBlack, colorYellow)
-            setTextColor(colorYellow)
-            layoutParams = LinearLayout.LayoutParams(dp(52), dp(30))
-            setOnClickListener {
-                val selected = presets.find { it.name == activePresetName }
-                if (selected != null && selected.isCustom && selected.name != "Custom") {
-                    confirmDeleteCustomPreset(selected.name)
-                }
-            }
-        }
-        presetRow.addView(presetSpinner)
-        presetRow.addView(dropdownArrow)
-        presetRow.addView(saveBtn)
-        presetRow.addView(deleteCustomBtn)
-
-        // Presets grid
-        val presetsScroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(116)
-            ).apply { bottomMargin = dp(8) }
-        }
-        presetsGridContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        presetsScroll.addView(presetsGridContainer)
-
-        // 10-band EQ sliders
-        val eqContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = cardDrawable(colorSurface, colorWhite)
-            setPadding(dp(2), dp(10), dp(2), dp(10))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            )
-        }
-
-        for (i in bandLabels.indices) {
-            val bandColor = if (i < 4) colorYellow else colorGreen
-            val initialDb = savedBands.getOrElse(i) { 0f }
-
-            val col = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-            }
-
-            val upBtn = Button(this).apply {
-                text = "▲"
-                textSize = 10f
-                background = pillDrawable(colorBlack, bandColor)
-                setTextColor(bandColor)
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { bottomMargin = dp(3) }
-                setOnClickListener { stepBand(i, +0.5f) }
-            }
-
-            val valTv = TextView(this).apply {
-                text = formatDb(initialDb)
-                textSize = 9.5f
-                gravity = Gravity.CENTER
-                setTextColor(colorWhite)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18))
-            }
-
-            val holder = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            }
-
-            val sb = SeekBar(this).apply {
-                max = 240
-                progress = dbToProgress(initialDb)
-                rotation = -90f
-                progressDrawable = wideTrackDrawable(bandColor)
-                thumb = wideThumbDrawable(colorWhite, bandColor)
-                thumbTintList = ColorStateList.valueOf(colorWhite)
-                splitTrack = false
-                layoutParams = FrameLayout.LayoutParams(dp(220), dp(72), Gravity.CENTER)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                        if (!fromUser || isUpdatingUi) return
-                        val db = progressToDb(progress)
-                        valTv.text = formatDb(db)
-                        val arr = currentBandsFromUi()
-                        saveBands(arr)
-                        saveCustomBandProfile(arr)
-                        sendEqOnly()
-                    }
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-                })
-            }
-            holder.addView(sb)
-
-            val downBtn = Button(this).apply {
-                text = "▼"
-                textSize = 10f
-                background = pillDrawable(colorBlack, bandColor)
-                setTextColor(bandColor)
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-                    topMargin = dp(3)
-                    bottomMargin = dp(3)
-                }
-                setOnClickListener { stepBand(i, -0.5f) }
-            }
-
-            val labelTv = TextView(this).apply {
-                text = bandLabels[i]
-                textSize = 10f
-                gravity = Gravity.CENTER
-                setTextColor(colorWhite)
-            }
-
-            col.addView(upBtn)
-            col.addView(valTv)
-            col.addView(holder)
-            col.addView(downBtn)
-            col.addView(labelTv)
-
-            valueTexts.add(valTv)
-            seekBars.add(sb)
-            eqContainer.addView(col)
-        }
-
-        eqPage.addView(fxRow)
-        eqPage.addView(presetRow)
-        eqPage.addView(presetsScroll)
-        eqPage.addView(eqContainer)
-
-        // Persistent Mini Player Bar at bottom
-        val playerCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = cardDrawable(colorSurface, colorGreen)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { bottomMargin = dp(8) }
         }
 
-        val topLine = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        folderBackBtn = Button(this@MainActivity).apply {
+            text = "← رجوع"
+            textSize = 11.5f
+            isAllCaps = false
+            visibility = View.GONE
+            background = pillDrawable(colorBlack, colorYellow)
+            setTextColor(colorYellow)
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(32)).apply { marginEnd = dp(8) }
+            setOnClickListener {
+                selectedFolder = null
+                renderFoldersView()
+            }
         }
 
-        trackTitleTv = TextView(this).apply {
-            text = "Pick or scan audio files"
+        foldersHeaderTv = TextView(this@MainActivity).apply {
+            text = "مجلدات الصوت"
             textSize = 14f
-            maxLines = 1
             setTextColor(colorWhite)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        statusTv = TextView(this).apply {
-            text = "Ready"
-            textSize = 12f
-            setTextColor(colorGreen)
+        headerRow.addView(folderBackBtn)
+        headerRow.addView(foldersHeaderTv)
+
+        val scroll = ScrollView(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
         }
+        foldersListContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(foldersListContainer)
 
-        topLine.addView(trackTitleTv)
-        topLine.addView(statusTv)
+        addView(headerRow)
+        addView(scroll)
+    }
 
-        val transportRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(38)
-            ).apply { topMargin = dp(6) }
-        }
+    private fun buildEqPage(prefs: android.content.SharedPreferences, savedBands: List<Float>): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
 
-        fun navBtn(label: String, bg: Int, fg: Int, onClick: () -> Unit) = Button(this).apply {
-            text = label
-            textSize = 12f
-            isAllCaps = false
-            background = pillDrawable(bg, fg)
-            setTextColor(fg)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginEnd = dp(4)
-            }
-            setOnClickListener { onClick() }
-        }
-
-        transportRow.addView(navBtn("Prev", colorBlack, colorWhite) {
-            sendServiceAction(PlayerEqService.ACTION_PREV)
-        })
-        transportRow.addView(Button(this).apply {
-            text = "Play"
-            textSize = 12f
-            isAllCaps = false
-            background = pillDrawable(colorGreen, colorGreen)
-            setTextColor(colorBlack)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.2f).apply {
-                marginEnd = dp(4)
-            }
-            setOnClickListener {
-                if (tracks.isEmpty()) loadTracksFromDevice()
-                if (tracks.isNotEmpty()) {
-                    startPlaylistService(currentTrackIndex)
+            val fxRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)).apply {
+                    bottomMargin = dp(8)
                 }
             }
-        })
-        transportRow.addView(navBtn("Pause", colorBlack, colorYellow) {
-            sendServiceAction(PlayerEqService.ACTION_TOGGLE_PAUSE)
-        })
-        transportRow.addView(navBtn("Next", colorBlack, colorWhite) {
-            sendServiceAction(PlayerEqService.ACTION_NEXT)
-        })
-        transportRow.addView(Button(this).apply {
-            text = "Stop"
+
+            fun persistFx() {
+                prefs.edit()
+                    .putInt("fx_bass", bassStrength)
+                    .putInt("fx_virt", virtualizerStrength)
+                    .putInt("fx_loud", loudnessGainMb)
+                    .apply()
+                sendEqOnly()
+            }
+
+            val bassBtn = Button(this@MainActivity).apply {
+                isAllCaps = false
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+                fun sync() {
+                    text = if (bassStrength > 0) "Bass: ${bassStrength / 10}%" else "Bass: Off"
+                    background = pillDrawable(
+                        if (bassStrength > 0) colorYellow else colorSurface,
+                        if (bassStrength > 0) colorYellow else colorWhite
+                    )
+                    setTextColor(if (bassStrength > 0) colorBlack else colorWhite)
+                }
+                sync()
+                setOnClickListener {
+                    bassStrength = when (bassStrength) { 0 -> 500; 500 -> 1000; else -> 0 }
+                    sync()
+                    persistFx()
+                }
+            }
+
+            val virtBtn = Button(this@MainActivity).apply {
+                isAllCaps = false
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = dp(6)
+                }
+                fun sync() {
+                    text = if (virtualizerStrength > 0) "3D: ${virtualizerStrength / 10}%" else "3D: Off"
+                    background = pillDrawable(
+                        if (virtualizerStrength > 0) colorYellow else colorSurface,
+                        if (virtualizerStrength > 0) colorYellow else colorWhite
+                    )
+                    setTextColor(if (virtualizerStrength > 0) colorBlack else colorWhite)
+                }
+                sync()
+                setOnClickListener {
+                    virtualizerStrength = when (virtualizerStrength) { 0 -> 350; 350 -> 800; else -> 0 }
+                    sync()
+                    persistFx()
+                }
+            }
+
+            val loudBtn = Button(this@MainActivity).apply {
+                isAllCaps = false
+                textSize = 11.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                fun sync() {
+                    text = if (loudnessGainMb > 0) "Boost: +${loudnessGainMb / 100}dB" else "Boost: Off"
+                    background = pillDrawable(
+                        if (loudnessGainMb > 0) colorYellow else colorSurface,
+                        if (loudnessGainMb > 0) colorYellow else colorWhite
+                    )
+                    setTextColor(if (loudnessGainMb > 0) colorBlack else colorWhite)
+                }
+                sync()
+                setOnClickListener {
+                    loudnessGainMb = when (loudnessGainMb) { 0 -> 600; 600 -> 1200; else -> 0 }
+                    sync()
+                    persistFx()
+                }
+            }
+
+            fxRow.addView(bassBtn)
+            fxRow.addView(virtBtn)
+            fxRow.addView(loudBtn)
+
+            val presetRow = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = cardDrawable(colorSurface, colorYellow)
+                setPadding(dp(8), dp(2), dp(6), dp(2))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                    bottomMargin = dp(8)
+                }
+            }
+
+            presetSpinner = Spinner(this@MainActivity).apply {
+                background = null
+                setPopupBackgroundDrawable(ColorDrawable(colorSurface))
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            }
+            dropdownArrow = TextView(this@MainActivity).apply {
+                text = "▾"
+                textSize = 16f
+                setTextColor(colorYellow)
+                setPadding(dp(4), 0, dp(6), 0)
+            }
+            val saveBtn = Button(this@MainActivity).apply {
+                text = "Save"
+                textSize = 11f
+                isAllCaps = false
+                background = pillDrawable(colorBlack, colorYellow)
+                setTextColor(colorYellow)
+                layoutParams = LinearLayout.LayoutParams(dp(56), dp(30)).apply { marginEnd = dp(4) }
+                setOnClickListener { showSavePresetDialog() }
+            }
+            deleteCustomBtn = Button(this@MainActivity).apply {
+                text = "حذف"
+                textSize = 11f
+                isAllCaps = false
+                background = pillDrawable(colorBlack, colorYellow)
+                setTextColor(colorYellow)
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(30))
+                setOnClickListener {
+                    val selected = presets.find { it.name == activePresetName }
+                    if (selected != null && selected.isCustom && selected.name != "Custom") {
+                        confirmDeleteCustomPreset(selected.name)
+                    }
+                }
+            }
+            presetRow.addView(presetSpinner)
+            presetRow.addView(dropdownArrow)
+            presetRow.addView(saveBtn)
+            presetRow.addView(deleteCustomBtn)
+
+            val presetsScroll = ScrollView(this@MainActivity).apply {
+                isVerticalScrollBarEnabled = false
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(116)).apply {
+                    bottomMargin = dp(8)
+                }
+            }
+            presetsGridContainer = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
+            presetsScroll.addView(presetsGridContainer)
+
+            val eqContainer = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                background = cardDrawable(colorSurface, colorWhite)
+                setPadding(dp(2), dp(10), dp(2), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+
+            for (i in bandLabels.indices) {
+                val bandColor = if (i < 4) colorYellow else colorGreen
+                val initialDb = savedBands.getOrElse(i) { 0f }
+
+                val col = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                }
+
+                val upBtn = Button(this@MainActivity).apply {
+                    text = "▲"
+                    textSize = 10f
+                    background = pillDrawable(colorBlack, bandColor)
+                    setTextColor(bandColor)
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { bottomMargin = dp(3) }
+                    setOnClickListener { stepBand(i, +0.5f) }
+                }
+
+                val valTv = TextView(this@MainActivity).apply {
+                    text = formatDb(initialDb)
+                    textSize = 9.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18))
+                }
+
+                val holder = FrameLayout(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+                }
+
+                val sb = SeekBar(this@MainActivity).apply {
+                    max = 240
+                    progress = dbToProgress(initialDb)
+                    rotation = -90f
+                    progressDrawable = wideTrackDrawable(bandColor)
+                    thumb = wideThumbDrawable(colorWhite, bandColor)
+                    thumbTintList = ColorStateList.valueOf(colorWhite)
+                    splitTrack = false
+                    layoutParams = FrameLayout.LayoutParams(dp(220), dp(72), Gravity.CENTER)
+                    setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                            if (!fromUser || isUpdatingUi) return
+                            val db = progressToDb(progress)
+                            valTv.text = formatDb(db)
+                            val arr = currentBandsFromUi()
+                            saveBands(arr)
+                            saveCustomBandProfile(arr)
+                            sendEqOnly()
+                        }
+                        override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                        override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                    })
+                }
+                holder.addView(sb)
+
+                val downBtn = Button(this@MainActivity).apply {
+                    text = "▼"
+                    textSize = 10f
+                    background = pillDrawable(colorBlack, bandColor)
+                    setTextColor(bandColor)
+                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                        topMargin = dp(3)
+                        bottomMargin = dp(3)
+                    }
+                    setOnClickListener { stepBand(i, -0.5f) }
+                }
+
+                val labelTv = TextView(this@MainActivity).apply {
+                    text = bandLabels[i]
+                    textSize = 10f
+                    gravity = Gravity.CENTER
+                    setTextColor(colorWhite)
+                }
+
+                col.addView(upBtn)
+                col.addView(valTv)
+                col.addView(holder)
+                col.addView(downBtn)
+                col.addView(labelTv)
+
+                valueTexts.add(valTv)
+                seekBars.add(sb)
+                eqContainer.addView(col)
+            }
+
+            addView(fxRow)
+            addView(presetRow)
+            addView(presetsScroll)
+            addView(eqContainer)
+        }
+
+    private fun buildMiniPlayer(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = cardDrawable(colorSurface2, colorGreen)
+        setPadding(dp(12), dp(8), dp(10), dp(8))
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)).apply {
+            topMargin = dp(8)
+        }
+        setOnClickListener { openNowPlaying() }
+
+        val badge = TextView(this@MainActivity).apply {
+            text = "♪"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(colorBlack)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorYellow)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+        }
+
+        val infoCol = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        miniTitleTv = TextView(this@MainActivity).apply {
+            text = "اختر أغنية للتشغيل"
+            textSize = 13.5f
+            maxLines = 1
+            setTextColor(colorWhite)
+        }
+        miniSubTv = TextView(this@MainActivity).apply {
+            text = "اضغط لفتح شاشة التشغيل"
+            textSize = 11f
+            maxLines = 1
+            setTextColor(colorGreen)
+        }
+        infoCol.addView(miniTitleTv)
+        infoCol.addView(miniSubTv)
+
+        miniPlayPauseBtn = Button(this@MainActivity).apply {
+            text = "▶"
+            textSize = 14f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorGreen)
+            }
+            setTextColor(colorBlack)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(6) }
+            setOnClickListener { togglePlayPause() }
+        }
+
+        val eqQuickBtn = Button(this@MainActivity).apply {
+            text = "EQ"
+            textSize = 11f
+            isAllCaps = false
+            background = pillDrawable(colorBlack, colorYellow)
+            setTextColor(colorYellow)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(36))
+            setOnClickListener { switchTab(2) }
+        }
+
+        addView(badge)
+        addView(infoCol)
+        addView(miniPlayPauseBtn)
+        addView(eqQuickBtn)
+    }
+
+    private fun buildNowPlayingOverlay(): FrameLayout = FrameLayout(this).apply {
+        visibility = View.GONE
+        setBackgroundColor(Color.parseColor("#CC000000"))
+        isClickable = true
+        isFocusable = true
+
+        val panel = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply {
+                setColor(colorSurface)
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), colorGreen)
+            }
+            setPadding(dp(18), dp(22), dp(18), dp(24))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ).apply {
+                leftMargin = dp(14)
+                rightMargin = dp(14)
+            }
+        }
+
+        val topBar = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply {
+                bottomMargin = dp(14)
+            }
+        }
+
+        val closeBtn = Button(this@MainActivity).apply {
+            text = "▼ إغلاق"
+            textSize = 12f
+            isAllCaps = false
+            background = pillDrawable(colorBlack, colorWhite)
+            setTextColor(colorWhite)
+            layoutParams = LinearLayout.LayoutParams(dp(86), dp(36))
+            setOnClickListener { nowPlayingOverlay.visibility = View.GONE }
+        }
+
+        val eqBtn = Button(this@MainActivity).apply {
+            text = "المُعدّلات"
             textSize = 12f
             isAllCaps = false
             background = pillDrawable(colorBlack, colorYellow)
             setTextColor(colorYellow)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f)
+            layoutParams = LinearLayout.LayoutParams(dp(92), dp(36))
             setOnClickListener {
-                sendServiceAction(PlayerEqService.ACTION_STOP)
-                statusTv.text = "Stopped"
-                statusTv.setTextColor(colorYellow)
+                nowPlayingOverlay.visibility = View.GONE
+                switchTab(2)
             }
-        })
+        }
 
-        playerCard.addView(topLine)
-        playerCard.addView(transportRow)
+        val spacer = View(this@MainActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        }
+        topBar.addView(closeBtn)
+        topBar.addView(spacer)
+        topBar.addView(eqBtn)
 
-        root.addView(tabsRow)
-        root.addView(songsPage)
-        root.addView(eqPage)
-        root.addView(playerCard)
-        setContentView(root)
+        // Circular artwork frame like reference image
+        val disc = TextView(this@MainActivity).apply {
+            text = "AboGad\nEQ"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(colorYellow)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorBlack)
+                setStroke(dp(4), colorGreen)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(190), dp(190)).apply { bottomMargin = dp(18) }
+        }
 
-        switchTab(0)
-        refreshPresetControls()
-        loadTracksFromDevice()
+        npTitleTv = TextView(this@MainActivity).apply {
+            text = "اختر أغنية"
+            textSize = 18f
+            maxLines = 2
+            gravity = Gravity.CENTER
+            setTextColor(colorWhite)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(4)
+            }
+        }
+
+        npStatusTv = TextView(this@MainActivity).apply {
+            text = "Ready"
+            textSize = 12.5f
+            setTextColor(colorGreen)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER
+                bottomMargin = dp(20)
+            }
+        }
+
+        val controlsRow = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(76))
+        }
+
+        val prevBtn = Button(this@MainActivity).apply {
+            text = "⏮"
+            textSize = 20f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorBlack)
+                setStroke(dp(1), colorWhite)
+            }
+            setTextColor(colorWhite)
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply { marginEnd = dp(18) }
+            setOnClickListener { sendServiceAction(PlayerEqService.ACTION_PREV) }
+        }
+
+        npPlayPauseBtn = Button(this@MainActivity).apply {
+            text = "▶"
+            textSize = 24f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorYellow)
+            }
+            setTextColor(colorBlack)
+            layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { marginEnd = dp(18) }
+            setOnClickListener { togglePlayPause() }
+        }
+
+        val nextBtn = Button(this@MainActivity).apply {
+            text = "⏭"
+            textSize = 20f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorBlack)
+                setStroke(dp(1), colorWhite)
+            }
+            setTextColor(colorWhite)
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
+            setOnClickListener { sendServiceAction(PlayerEqService.ACTION_NEXT) }
+        }
+
+        controlsRow.addView(prevBtn)
+        controlsRow.addView(npPlayPauseBtn)
+        controlsRow.addView(nextBtn)
+
+        panel.addView(topBar)
+        panel.addView(disc)
+        panel.addView(npTitleTv)
+        panel.addView(npStatusTv)
+        panel.addView(controlsRow)
+        addView(panel)
+    }
+
+    private fun openNowPlaying() {
+        nowPlayingOverlay.visibility = View.VISIBLE
+    }
+
+    private fun togglePlayPause() {
+        if (allTracks.isEmpty()) loadTracksFromDevice()
+        if (!isPlayingState && allTracks.isNotEmpty()) {
+            startPlaylistService(activePlaylist.ifEmpty { allTracks }, currentTrackIndex)
+        } else {
+            sendServiceAction(PlayerEqService.ACTION_TOGGLE_PAUSE)
+            isPlayingState = !isPlayingState
+            val symbol = if (isPlayingState) "❚❚" else "▶"
+            miniPlayPauseBtn.text = symbol
+            npPlayPauseBtn.text = symbol
+            miniSubTv.text = if (isPlayingState) "Playing" else "Paused"
+            npStatusTv.text = if (isPlayingState) "Playing" else "Paused"
+        }
+    }
+
+    private fun updatePlayerLabels(title: String, status: String) {
+        miniTitleTv.text = title
+        miniSubTv.text = status
+        npTitleTv.text = title
+        npStatusTv.text = status
+        val symbol = if (isPlayingState) "❚❚" else "▶"
+        miniPlayPauseBtn.text = symbol
+        npPlayPauseBtn.text = symbol
     }
 
     private fun switchTab(tabIndex: Int) {
         currentTab = tabIndex
-        val isSongs = tabIndex == 0
-        songsPage.visibility = if (isSongs) View.VISIBLE else View.GONE
-        eqPage.visibility = if (isSongs) View.GONE else View.VISIBLE
+        songsPage.visibility = if (tabIndex == 0) View.VISIBLE else View.GONE
+        foldersPage.visibility = if (tabIndex == 1) View.VISIBLE else View.GONE
+        eqPage.visibility = if (tabIndex == 2) View.VISIBLE else View.GONE
 
-        songsTabBtn.background = pillDrawable(
-            if (isSongs) colorGreen else colorSurface,
-            if (isSongs) colorGreen else colorWhite
-        )
-        songsTabBtn.setTextColor(if (isSongs) colorBlack else colorWhite)
+        fun styleTab(btn: Button, active: Boolean, activeColor: Int) {
+            btn.background = pillDrawable(if (active) activeColor else colorSurface, if (active) activeColor else colorWhite)
+            btn.setTextColor(if (active) colorBlack else colorWhite)
+        }
+        styleTab(songsTabBtn, tabIndex == 0, colorGreen)
+        styleTab(foldersTabBtn, tabIndex == 1, colorYellow)
+        styleTab(eqTabBtn, tabIndex == 2, colorYellow)
 
-        eqTabBtn.background = pillDrawable(
-            if (!isSongs) colorYellow else colorSurface,
-            if (!isSongs) colorYellow else colorWhite
-        )
-        eqTabBtn.setTextColor(if (!isSongs) colorBlack else colorWhite)
+        if (tabIndex == 1) {
+            renderFoldersView()
+        }
     }
 
     override fun onStart() {
@@ -654,34 +906,65 @@ class MainActivity : AppCompatActivity() {
         } else {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
-        val projection = arrayOf(
+        val projection = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projection.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        } else {
+            @Suppress("DEPRECATION")
+            projection.add(MediaStore.Audio.Media.DATA)
+        }
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         try {
-            contentResolver.query(collection, projection, selection, null, "${MediaStore.Audio.Media.TITLE} ASC")?.use { cursor ->
+            contentResolver.query(collection, projection.toTypedArray(), selection, null, "${MediaStore.Audio.Media.TITLE} ASC")?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
+                @Suppress("DEPRECATION")
+                val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                } else -1
+
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val title = cursor.getString(titleCol) ?: "Audio $id"
                     val uri = Uri.withAppendedPath(collection, id.toString()).toString()
-                    list.add(AudioTrackItem(title, uri))
+                    val folderPath = when {
+                        relPathCol >= 0 -> (cursor.getString(relPathCol) ?: "Music/").trim('/')
+                        dataCol >= 0 -> File(cursor.getString(dataCol) ?: "").parent ?: "Music"
+                        else -> "Music"
+                    }
+                    val folderName = folderPath.substringAfterLast('/').ifEmpty { "Music" }
+                    list.add(AudioTrackItem(title, uri, folderPath, folderName))
                 }
             }
         } catch (_: Exception) {
         }
-        tracks = list
+
+        allTracks = list
+        if (activePlaylist.isEmpty()) activePlaylist = allTracks
+
+        folderGroups = allTracks
+            .groupBy { it.folderPath }
+            .map { (path, items) ->
+                val name = items.firstOrNull()?.folderName ?: path.substringAfterLast('/')
+                FolderGroup(path, name, items)
+            }
+            .sortedByDescending { it.tracks.size }
+
         applyTrackFilter(searchInput.text?.toString().orEmpty())
-        if (tracks.isNotEmpty() && trackTitleTv.text == "Pick or scan audio files") {
-            trackTitleTv.text = tracks[0].title
+        if (allTracks.isNotEmpty() && miniTitleTv.text == "اختر أغنية للتشغيل") {
+            updatePlayerLabels(allTracks[0].title, "Ready")
         }
     }
 
     private fun applyTrackFilter(query: String) {
         val q = query.trim().lowercase()
-        filteredTracks = if (q.isEmpty()) tracks else tracks.filter { it.title.lowercase().contains(q) }
+        filteredTracks = if (q.isEmpty()) allTracks else allTracks.filter { it.title.lowercase().contains(q) }
         tracksCountTv.text = "${filteredTracks.size} أغنية"
         renderTracksList()
     }
@@ -700,7 +983,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val currentUri = tracks.getOrNull(currentTrackIndex)?.uri
+        val currentUri = activePlaylist.getOrNull(currentTrackIndex)?.uri
         filteredTracks.forEach { item ->
             val isCurrent = item.uri == currentUri
             val row = Button(this).apply {
@@ -715,14 +998,14 @@ class MainActivity : AppCompatActivity() {
                     if (isCurrent) colorGreen else Color.parseColor("#2A2A2A")
                 )
                 setTextColor(if (isCurrent) colorGreen else colorWhite)
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    dp(46)
-                ).apply { bottomMargin = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                    bottomMargin = dp(6)
+                }
                 setOnClickListener {
-                    val actualIndex = tracks.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
-                    currentTrackIndex = actualIndex
-                    startPlaylistService(actualIndex)
+                    val idx = allTracks.indexOfFirst { it.uri == item.uri }.coerceAtLeast(0)
+                    activePlaylist = allTracks
+                    currentTrackIndex = idx
+                    startPlaylistService(activePlaylist, idx)
                     renderTracksList()
                 }
             }
@@ -730,10 +1013,73 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startPlaylistService(index: Int) {
+    private fun renderFoldersView() {
+        foldersListContainer.removeAllViews()
+        val chosen = selectedFolder
+        if (chosen == null) {
+            folderBackBtn.visibility = View.GONE
+            foldersHeaderTv.text = "المجلدات (${folderGroups.size})"
+            if (folderGroups.isEmpty()) {
+                foldersListContainer.addView(TextView(this).apply {
+                    text = "لا توجد مجلدات صوتية"
+                    setTextColor(colorYellow)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(12), dp(24), dp(12), dp(24))
+                })
+                return
+            }
+            folderGroups.forEach { group ->
+                val card = Button(this).apply {
+                    text = "📁  ${group.name}   (${group.tracks.size} مسار)\n${group.path}"
+                    isAllCaps = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    maxLines = 2
+                    textSize = 12.5f
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = cardDrawable(colorSurface, Color.parseColor("#2A2A2A"))
+                    setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58)).apply {
+                        bottomMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        selectedFolder = group
+                        renderFoldersView()
+                    }
+                }
+                foldersListContainer.addView(card)
+            }
+        } else {
+            folderBackBtn.visibility = View.VISIBLE
+            foldersHeaderTv.text = "${chosen.name} (${chosen.tracks.size})"
+            chosen.tracks.forEachIndexed { idx, item ->
+                val row = Button(this).apply {
+                    text = "♪  ${item.title}"
+                    isAllCaps = false
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    textSize = 13f
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = cardDrawable(colorSurface, colorGreen)
+                    setTextColor(colorWhite)
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)).apply {
+                        bottomMargin = dp(6)
+                    }
+                    setOnClickListener {
+                        activePlaylist = chosen.tracks
+                        currentTrackIndex = idx
+                        startPlaylistService(activePlaylist, idx)
+                    }
+                }
+                foldersListContainer.addView(row)
+            }
+        }
+    }
+
+    private fun startPlaylistService(playlist: List<AudioTrackItem>, index: Int) {
+        if (playlist.isEmpty()) return
         val intent = Intent(this, PlayerEqService::class.java).apply {
             action = PlayerEqService.ACTION_PLAY_LIST
-            putStringArrayListExtra(PlayerEqService.EXTRA_PLAYLIST, ArrayList(tracks.map { it.uri }))
+            putStringArrayListExtra(PlayerEqService.EXTRA_PLAYLIST, ArrayList(playlist.map { it.uri }))
             putExtra(PlayerEqService.EXTRA_INDEX, index)
             putExtra(PlayerEqService.EXTRA_BANDS_DB, currentBandsFromUi())
             putExtra(PlayerEqService.EXTRA_BASS, bassStrength)
@@ -745,9 +1091,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             startService(intent)
         }
-        trackTitleTv.text = tracks.getOrNull(index)?.title ?: "Playing"
-        statusTv.text = "Playing"
-        statusTv.setTextColor(colorGreen)
+        isPlayingState = true
+        val title = playlist.getOrNull(index)?.title ?: "Playing"
+        updatePlayerLabels(title, "Playing")
     }
 
     private fun sendEqOnly() {
