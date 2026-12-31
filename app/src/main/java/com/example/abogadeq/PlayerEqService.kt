@@ -1,12 +1,384 @@
-// أضف هذه الثوابت داخل companion object في PlayerEqService
-const val ACTION_SEEK_TO = "com.example.abogadeq.action.SEEK_TO"
-const val ACTION_SEEK_BY = "com.example.abogadeq.action.SEEK_BY"
-const val ACTION_SET_EQ_ENABLED = "com.example.abogadeq.action.SET_EQ_ENABLED"
-const val ACTION_PROGRESS_TICK = "com.example.abogadeq.action.PROGRESS_TICK"
+package com.example.abogadeq
 
-const val EXTRA_SEEK_MS = "extra_seek_ms"
-const val EXTRA_DELTA_MS = "extra_delta_ms"
-const val EXTRA_POSITION_MS = "extra_position_ms"
-const val EXTRA_DURATION_MS = "extra_duration_ms"
-const val EXTRA_IS_PLAYING = "extra_is_playing"
-const val EXTRA_EQ_ENABLED = "extra_eq_enabled"
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
+import android.media.audiofx.Virtualizer
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+
+class PlayerEqService : Service() {
+
+    private var mediaPlayer: MediaPlayer? = null
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
+    private var playlist: List<String> = emptyList()
+    private var currentIndex: Int = 0
+    private var currentTitle: String = "Audio"
+
+    private var bandsDb: FloatArray = FloatArray(10) { 0f }
+    private var bassStrength: Int = 500
+    private var virtualizerStrength: Int = 350
+    private var loudnessGainMb: Int = 600
+    private var eqEnabled: Boolean = true
+
+    private val progressHandler = Handler(Looper.getMainLooper())
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            broadcastProgress()
+            progressHandler.postDelayed(this, 500)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: return START_NOT_STICKY
+
+        when (action) {
+            ACTION_PLAY_LIST -> {
+                val list = intent.getStringArrayListExtra(EXTRA_PLAYLIST).orEmpty()
+                val index = intent.getIntExtra(EXTRA_INDEX, 0)
+                readEqExtras(intent)
+                if (list.isNotEmpty()) {
+                    playlist = list
+                    currentIndex = index.coerceIn(0, playlist.lastIndex)
+                    playCurrentTrack()
+                }
+            }
+            ACTION_APPLY_EQ -> {
+                readEqExtras(intent)
+                applyAudioEffects()
+            }
+            ACTION_SET_EQ_ENABLED -> {
+                eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, true)
+                applyAudioEffects()
+            }
+            ACTION_TOGGLE_PAUSE -> {
+                val mp = mediaPlayer
+                if (mp != null) {
+                    if (mp.isPlaying) {
+                        mp.pause()
+                        updateForegroundNotification("Paused: $currentTitle")
+                    } else {
+                        mp.start()
+                        applyAudioEffects()
+                        updateForegroundNotification("Playing: $currentTitle")
+                    }
+                    broadcastProgress()
+                }
+            }
+            ACTION_NEXT -> {
+                if (playlist.isNotEmpty()) {
+                    currentIndex = (currentIndex + 1) % playlist.size
+                    playCurrentTrack()
+                }
+            }
+            ACTION_PREV -> {
+                if (playlist.isNotEmpty()) {
+                    currentIndex = if (currentIndex - 1 < 0) playlist.lastIndex else currentIndex - 1
+                    playCurrentTrack()
+                }
+            }
+            ACTION_SEEK_TO -> {
+                val targetMs = intent.getIntExtra(EXTRA_SEEK_MS, 0)
+                mediaPlayer?.let { mp ->
+                    val clamped = targetMs.coerceIn(0, mp.duration.coerceAtLeast(0))
+                    mp.seekTo(clamped)
+                    broadcastProgress()
+                }
+            }
+            ACTION_SEEK_BY -> {
+                val deltaMs = intent.getIntExtra(EXTRA_DELTA_MS, 0)
+                mediaPlayer?.let { mp ->
+                    val clamped = (mp.currentPosition + deltaMs).coerceIn(0, mp.duration.coerceAtLeast(0))
+                    mp.seekTo(clamped)
+                    broadcastProgress()
+                }
+            }
+            ACTION_STOP -> {
+                stopPlaybackAndService()
+            }
+        }
+
+        return START_NOT_STICKY
+    }
+
+    private fun readEqExtras(intent: Intent) {
+        intent.getFloatArrayExtra(EXTRA_BANDS_DB)?.let {
+            if (it.size == 10) bandsDb = it.copyOf()
+        }
+        if (intent.hasExtra(EXTRA_BASS)) bassStrength = intent.getIntExtra(EXTRA_BASS, bassStrength)
+        if (intent.hasExtra(EXTRA_VIRT)) virtualizerStrength = intent.getIntExtra(EXTRA_VIRT, virtualizerStrength)
+        if (intent.hasExtra(EXTRA_LOUD)) loudnessGainMb = intent.getIntExtra(EXTRA_LOUD, loudnessGainMb)
+        if (intent.hasExtra(EXTRA_EQ_ENABLED)) eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, eqEnabled)
+    }
+
+    private fun playCurrentTrack() {
+        val uriStr = playlist.getOrNull(currentIndex) ?: return
+        val uri = Uri.parse(uriStr)
+        currentTitle = resolveTrackTitle(uri)
+
+        releaseMediaPlayer()
+
+        val mp = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            setDataSource(this@PlayerEqService, uri)
+            setOnPreparedListener { player ->
+                player.start()
+                setupAudioEffects(player.audioSessionId)
+                applyAudioEffects()
+                startForeground(NOTIFICATION_ID, buildNotification("Playing: $currentTitle"))
+                broadcastStateChanged()
+                startProgressLoop()
+            }
+            setOnCompletionListener {
+                if (playlist.isNotEmpty()) {
+                    currentIndex = (currentIndex + 1) % playlist.size
+                    playCurrentTrack()
+                }
+            }
+            setOnErrorListener { _, _, _ ->
+                true
+            }
+            prepareAsync()
+        }
+        mediaPlayer = mp
+    }
+
+    private fun setupAudioEffects(audioSessionId: Int) {
+        releaseEffects()
+        try {
+            equalizer = Equalizer(0, audioSessionId).apply { enabled = eqEnabled }
+        } catch (_: Exception) {}
+        try {
+            bassBoost = BassBoost(0, audioSessionId).apply { enabled = eqEnabled }
+        } catch (_: Exception) {}
+        try {
+            virtualizer = Virtualizer(0, audioSessionId).apply { enabled = eqEnabled }
+        } catch (_: Exception) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply { enabled = eqEnabled }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun applyAudioEffects() {
+        val eq = equalizer
+        if (eq != null) {
+            try {
+                eq.enabled = eqEnabled
+                val numBands = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                val minLevel = range[0].toInt()
+                val maxLevel = range[1].toInt()
+
+                for (i in 0 until numBands) {
+                    val sourceIdx = ((i.toFloat() / (numBands - 1).coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 9)
+                    val db = if (eqEnabled) bandsDb[sourceIdx] else 0f
+                    val levelMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel)
+                    eq.setBandLevel(i.toShort(), levelMb.toShort())
+                }
+            } catch (_: Exception) {}
+        }
+
+        try {
+            bassBoost?.apply {
+                enabled = eqEnabled && bassStrength > 0
+                if (enabled) setStrength(bassStrength.coerceIn(0, 1000).toShort())
+            }
+        } catch (_: Exception) {}
+
+        try {
+            virtualizer?.apply {
+                enabled = eqEnabled && virtualizerStrength > 0
+                if (enabled) setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
+            }
+        } catch (_: Exception) {}
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                loudnessEnhancer?.apply {
+                    enabled = eqEnabled && loudnessGainMb > 0
+                    if (enabled) setTargetGain(loudnessGainMb)
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun resolveTrackTitle(uri: Uri): String {
+        return try {
+            contentResolver.query(uri, arrayOf(MediaStore.Audio.Media.TITLE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: uri.lastPathSegment ?: "Audio"
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "Audio"
+        }
+    }
+
+    private fun startProgressLoop() {
+        progressHandler.removeCallbacks(progressRunnable)
+        progressHandler.postDelayed(progressRunnable, 300)
+    }
+
+    private fun broadcastStateChanged() {
+        val intent = Intent(ACTION_STATE_CHANGED).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_TITLE, currentTitle)
+            putExtra(EXTRA_IS_PLAYING, mediaPlayer?.isPlaying == true)
+        }
+        sendBroadcast(intent)
+    }
+
+    private fun broadcastProgress() {
+        val mp = mediaPlayer ?: return
+        val duration = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+        val position = try { mp.currentPosition.coerceIn(0, duration) } catch (_: Exception) { 0 }
+        val playing = try { mp.isPlaying } catch (_: Exception) { false }
+
+        val intent = Intent(ACTION_PROGRESS_TICK).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_TITLE, currentTitle)
+            putExtra(EXTRA_POSITION_MS, position)
+            putExtra(EXTRA_DURATION_MS, duration)
+            putExtra(EXTRA_IS_PLAYING, playing)
+        }
+        sendBroadcast(intent)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "AboGad Player EQ",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val contentPending = PendingIntent.getActivity(this, 0, openIntent, pendingFlags)
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_abogad_logo)
+            .setContentTitle("AboGad Player EQ")
+            .setContentText(text)
+            .setContentIntent(contentPending)
+            .setOngoing(true)
+            .setSilent(true)
+            .build()
+    }
+
+    private fun updateForegroundNotification(text: String) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID, buildNotification(text))
+    }
+
+    private fun releaseEffects() {
+        try { equalizer?.release() } catch (_: Exception) {}
+        try { bassBoost?.release() } catch (_: Exception) {}
+        try { virtualizer?.release() } catch (_: Exception) {}
+        try { loudnessEnhancer?.release() } catch (_: Exception) {}
+        equalizer = null
+        bassBoost = null
+        virtualizer = null
+        loudnessEnhancer = null
+    }
+
+    private fun releaseMediaPlayer() {
+        progressHandler.removeCallbacks(progressRunnable)
+        releaseEffects()
+        try {
+            mediaPlayer?.stop()
+        } catch (_: Exception) {}
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {}
+        mediaPlayer = null
+    }
+
+    private fun stopPlaybackAndService() {
+        releaseMediaPlayer()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        releaseMediaPlayer()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CHANNEL_ID = "abogad_player_eq_channel"
+        const val NOTIFICATION_ID = 1001
+
+        const val ACTION_PLAY_LIST = "com.example.abogadeq.action.PLAY_LIST"
+        const val ACTION_APPLY_EQ = "com.example.abogadeq.action.APPLY_EQ"
+        const val ACTION_TOGGLE_PAUSE = "com.example.abogadeq.action.TOGGLE_PAUSE"
+        const val ACTION_NEXT = "com.example.abogadeq.action.NEXT"
+        const val ACTION_PREV = "com.example.abogadeq.action.PREV"
+        const val ACTION_STOP = "com.example.abogadeq.action.STOP"
+        const val ACTION_SEEK_TO = "com.example.abogadeq.action.SEEK_TO"
+        const val ACTION_SEEK_BY = "com.example.abogadeq.action.SEEK_BY"
+        const val ACTION_SET_EQ_ENABLED = "com.example.abogadeq.action.SET_EQ_ENABLED"
+        const val ACTION_STATE_CHANGED = "com.example.abogadeq.action.STATE_CHANGED"
+        const val ACTION_PROGRESS_TICK = "com.example.abogadeq.action.PROGRESS_TICK"
+
+        const val EXTRA_PLAYLIST = "extra_playlist"
+        const val EXTRA_INDEX = "extra_index"
+        const val EXTRA_BANDS_DB = "extra_bands_db"
+        const val EXTRA_BASS = "extra_bass"
+        const val EXTRA_VIRT = "extra_virt"
+        const val EXTRA_LOUD = "extra_loud"
+        const val EXTRA_TITLE = "extra_title"
+        const val EXTRA_SEEK_MS = "extra_seek_ms"
+        const val EXTRA_DELTA_MS = "extra_delta_ms"
+        const val EXTRA_POSITION_MS = "extra_position_ms"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
+        const val EXTRA_IS_PLAYING = "extra_is_playing"
+        const val EXTRA_EQ_ENABLED = "extra_eq_enabled"
+    }
+}
