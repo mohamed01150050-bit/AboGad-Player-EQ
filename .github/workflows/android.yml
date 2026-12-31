@@ -25,21 +25,17 @@ jobs:
           cache-disabled: false
 
       - name: Build Debug APK
-        id: build_apk
-        run: gradle assembleDebug --stacktrace --warning-mode=summary
-
-      - name: Upload Gradle logs on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gradle-failure-logs
-          if-no-files-found: ignore
-          path: |
-            app/build/outputs/logs/*
-            build/reports/problems/*
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace 2>&1 | tee build.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ $EXIT_CODE -ne 0 ]; then
+            echo "=== FIRST ERRORS ==="
+            grep -E "FAILURE:|e: |error:|Caused by:|What went wrong:" build.log | head -n 40 || true
+            exit $EXIT_CODE
+          fi
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: AboGad-Player-EQ-debug
