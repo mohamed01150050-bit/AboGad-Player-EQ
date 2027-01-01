@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -28,6 +30,7 @@ class PlayerEqService : Service() {
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus: Boolean = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
 
     private var playlist: List<String> = emptyList()
     private var currentIndex: Int = 0
@@ -87,6 +90,7 @@ class PlayerEqService : Service() {
         super.onCreate()
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         createNotificationChannel()
+        registerDeviceCallback()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -199,6 +203,50 @@ class PlayerEqService : Service() {
         if (intent.hasExtra(EXTRA_EQ_ENABLED)) {
             eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, eqEnabled)
         }
+    }
+
+    private fun registerDeviceCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val am = audioManager ?: return
+        if (audioDeviceCallback != null) return
+
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                rebindEffectsAfterRouteChange()
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                rebindEffectsAfterRouteChange()
+            }
+        }
+        audioDeviceCallback = cb
+        try {
+            am.registerAudioDeviceCallback(cb, progressHandler)
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterDeviceCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val am = audioManager ?: return
+        val cb = audioDeviceCallback ?: return
+        try {
+            am.unregisterAudioDeviceCallback(cb)
+        } catch (_: Exception) {}
+        audioDeviceCallback = null
+    }
+
+    private fun rebindEffectsAfterRouteChange() {
+        val mp = mediaPlayer ?: return
+        progressHandler.removeCallbacksAndMessages(ROUTE_REBIND_TOKEN)
+        progressHandler.postDelayed({
+            val currentMp = mediaPlayer ?: return@postDelayed
+            if (currentMp !== mp) return@postDelayed
+            val sessionId = try { currentMp.audioSessionId } catch (_: Exception) { 0 }
+            if (sessionId != 0) {
+                setupAudioEffects(sessionId)
+                applyAudioEffects()
+            }
+        }, 250)
     }
 
     private fun requestAudioFocus(): Boolean {
@@ -408,6 +456,7 @@ class PlayerEqService : Service() {
 
     private fun releaseMediaPlayer() {
         progressHandler.removeCallbacks(progressRunnable)
+        progressHandler.removeCallbacksAndMessages(ROUTE_REBIND_TOKEN)
         releaseEffects()
         try {
             mediaPlayer?.stop()
@@ -431,12 +480,15 @@ class PlayerEqService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterDeviceCallback()
         releaseMediaPlayer()
         abandonAudioFocus()
         super.onDestroy()
     }
 
     companion object {
+        private const val ROUTE_REBIND_TOKEN = "route_rebind_token"
+
         const val CHANNEL_ID = "abogad_player_eq_channel"
         const val NOTIFICATION_ID = 1001
 
