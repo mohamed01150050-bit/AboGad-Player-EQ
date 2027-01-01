@@ -11,10 +11,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
-import android.media.audiofx.LoudnessEnhancer
-import android.media.audiofx.Virtualizer
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -27,9 +24,6 @@ class PlayerEqService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var equalizer: Equalizer? = null
-    private var bassBoost: BassBoost? = null
-    private var virtualizer: Virtualizer? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
 
     private var audioManager: AudioManager? = null
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -42,9 +36,6 @@ class PlayerEqService : Service() {
     private var resumePositionMs: Int = 0
 
     private var bandsDb: FloatArray = FloatArray(10) { 0f }
-    private var bassStrength: Int = 500
-    private var virtualizerStrength: Int = 350
-    private var loudnessGainMb: Int = 600
     private var eqEnabled: Boolean = true
 
     private val progressHandler = Handler(Looper.getMainLooper())
@@ -58,25 +49,18 @@ class PlayerEqService : Service() {
     @Suppress("DEPRECATION")
     private val legacyFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 mediaPlayer?.let { mp ->
                     if (mp.isPlaying) {
-                        lastStoppedPositionMs = mp.currentPosition
-                        mp.pause()
+                        lastStoppedPositionMs = try { mp.currentPosition } catch (_: Exception) { lastStoppedPositionMs }
+                        try { mp.pause() } catch (_: Exception) {}
                         updateForegroundNotification("Paused: $currentTitle")
                         broadcastProgress()
                     }
                 }
-                hasAudioFocus = false
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                mediaPlayer?.let { mp ->
-                    if (mp.isPlaying) {
-                        lastStoppedPositionMs = mp.currentPosition
-                        mp.pause()
-                        updateForegroundNotification("Paused: $currentTitle")
-                        broadcastProgress()
-                    }
+                if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                    hasAudioFocus = false
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -139,9 +123,7 @@ class PlayerEqService : Service() {
                         updateForegroundNotification("Paused: $currentTitle")
                         broadcastProgress()
                     } else {
-                        if (!requestAudioFocus()) {
-                            // Continue even if focus request is denied on some ROMs
-                        }
+                        requestAudioFocus()
                         if (lastStoppedPositionMs > 0) {
                             try { mp.seekTo(lastStoppedPositionMs) } catch (_: Exception) {}
                             lastStoppedPositionMs = 0
@@ -214,10 +196,9 @@ class PlayerEqService : Service() {
         intent.getFloatArrayExtra(EXTRA_BANDS_DB)?.let {
             if (it.size == 10) bandsDb = it.copyOf()
         }
-        if (intent.hasExtra(EXTRA_BASS)) bassStrength = intent.getIntExtra(EXTRA_BASS, bassStrength)
-        if (intent.hasExtra(EXTRA_VIRT)) virtualizerStrength = intent.getIntExtra(EXTRA_VIRT, virtualizerStrength)
-        if (intent.hasExtra(EXTRA_LOUD)) loudnessGainMb = intent.getIntExtra(EXTRA_LOUD, loudnessGainMb)
-        if (intent.hasExtra(EXTRA_EQ_ENABLED)) eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, eqEnabled)
+        if (intent.hasExtra(EXTRA_EQ_ENABLED)) {
+            eqEnabled = intent.getBooleanExtra(EXTRA_EQ_ENABLED, eqEnabled)
+        }
     }
 
     private fun requestAudioFocus(): Boolean {
@@ -319,71 +300,23 @@ class PlayerEqService : Service() {
         } catch (_: Exception) {
             equalizer = null
         }
-
-        try {
-            bassBoost = BassBoost(0, audioSessionId)
-        } catch (_: Exception) {
-            bassBoost = null
-        }
-
-        try {
-            virtualizer = Virtualizer(0, audioSessionId)
-        } catch (_: Exception) {
-            virtualizer = null
-        }
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                loudnessEnhancer = LoudnessEnhancer(audioSessionId)
-            }
-        } catch (_: Exception) {
-            loudnessEnhancer = null
-        }
     }
 
     private fun applyAudioEffects() {
-        val eq = equalizer
-        if (eq != null) {
-            try {
-                eq.enabled = eqEnabled
-                if (eqEnabled) {
-                    val numBands = eq.numberOfBands.toInt()
-                    val range = eq.bandLevelRange
-                    val minLevel = range[0].toInt()
-                    val maxLevel = range[1].toInt()
-
-                    for (i in 0 until numBands) {
-                        val sourceIdx = ((i.toFloat() / (numBands - 1).coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 9)
-                        val db = bandsDb[sourceIdx]
-                        val levelMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel)
-                        eq.setBandLevel(i.toShort(), levelMb.toShort())
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
+        val eq = equalizer ?: return
         try {
-            bassBoost?.apply {
-                val shouldEnable = eqEnabled && bassStrength > 0
-                enabled = shouldEnable
-                if (shouldEnable) setStrength(bassStrength.coerceIn(0, 1000).toShort())
-            }
-        } catch (_: Exception) {}
+            eq.enabled = eqEnabled
+            if (eqEnabled) {
+                val numBands = eq.numberOfBands.toInt()
+                val range = eq.bandLevelRange
+                val minLevel = range[0].toInt()
+                val maxLevel = range[1].toInt()
 
-        try {
-            virtualizer?.apply {
-                val shouldEnable = eqEnabled && virtualizerStrength > 0
-                enabled = shouldEnable
-                if (shouldEnable) setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
-            }
-        } catch (_: Exception) {}
-
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                loudnessEnhancer?.apply {
-                    val shouldEnable = eqEnabled && loudnessGainMb > 0
-                    enabled = shouldEnable
-                    if (shouldEnable) setTargetGain(loudnessGainMb)
+                for (i in 0 until numBands) {
+                    val sourceIdx = ((i.toFloat() / (numBands - 1).coerceAtLeast(1)) * 9f).toInt().coerceIn(0, 9)
+                    val db = bandsDb[sourceIdx]
+                    val levelMb = (db * 100f).toInt().coerceIn(minLevel, maxLevel)
+                    eq.setBandLevel(i.toShort(), levelMb.toShort())
                 }
             }
         } catch (_: Exception) {}
@@ -470,13 +403,7 @@ class PlayerEqService : Service() {
 
     private fun releaseEffects() {
         try { equalizer?.release() } catch (_: Exception) {}
-        try { bassBoost?.release() } catch (_: Exception) {}
-        try { virtualizer?.release() } catch (_: Exception) {}
-        try { loudnessEnhancer?.release() } catch (_: Exception) {}
         equalizer = null
-        bassBoost = null
-        virtualizer = null
-        loudnessEnhancer = null
     }
 
     private fun releaseMediaPlayer() {
